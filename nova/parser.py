@@ -17,6 +17,7 @@ class Intent:
     target: str = ""               # site/app name or search query
     account: str | None = None     # account key from config, if mentioned
     extra: dict = field(default_factory=dict)
+    source: str = "text"           # text | voice | button - affects how confirmations work
 
 
 def _clean(text: str) -> str:
@@ -37,6 +38,11 @@ def _find_account(text: str, cfg: dict) -> tuple[str | None, str]:
             m = re.search(pat, text)
             if m:
                 return key, (text[:m.start()] + text[m.end():]).strip()
+    # An account we don't know ("on my work account") - pass it on so the
+    # safety layer can say clearly that it doesn't exist.
+    m = re.search(r"\s+\b(on|with|using)\s+(my\s+|the\s+)?([a-z0-9]+)\s+(account|profile)$", text)
+    if m:
+        return m.group(3), text[:m.start()].strip()
     return None, text
 
 
@@ -48,7 +54,16 @@ def _lookup(name: str, table: dict) -> str | None:
     return None
 
 
-def parse(text: str, cfg: dict) -> Intent:
+MAX_INPUT = 500
+
+
+def parse(text: str, cfg: dict, source: str = "text") -> Intent:
+    intent = _parse(text[:MAX_INPUT] if isinstance(text, str) else "", cfg)
+    intent.source = source
+    return intent
+
+
+def _parse(text: str, cfg: dict) -> Intent:
     t = _clean(text)
     if not t:
         return Intent("unknown")
@@ -87,8 +102,10 @@ def parse(text: str, cfg: dict) -> Intent:
             return Intent("open_site", site, account)
         if app:
             return Intent("open_app", app)
-        if re.fullmatch(r"(https://)?[\w-]+(\.[\w-]+)+(/\S*)?", name):
-            url = name if name.startswith("https://") else "https://" + name
+        if re.fullmatch(r"([a-z][a-z0-9+.-]*://)?[\w-]+(\.[\w-]+)+(:\d+)?(/\S*)?", name):
+            # Keep whatever scheme was typed (http://, ftp://...) so the safety
+            # layer can refuse it with a clear reason, instead of quietly upgrading.
+            url = name if "://" in name else "https://" + name
             return Intent("open_url", url, account)
         return Intent("unknown", name, account, {"reason": "not_in_list"})
 

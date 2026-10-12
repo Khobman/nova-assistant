@@ -10,3 +10,4 @@ __pycache__/
 config.json
 logs/
 trust.json
+.pytest_cache/

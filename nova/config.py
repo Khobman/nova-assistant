@@ -1,31 +1,40 @@
-"""Loads and saves the user's settings (config.json next to the .exe)."""
+"""Loads, validates and saves settings.
+
+Your data lives in %APPDATA%\\Nova (config.json, trust.json, logs), not next to
+the .exe, so it survives rebuilding and works if Nova is installed to
+Program Files.
+
+Every value is type-checked and range-limited here. Bad entries are dropped
+with a warning instead of crashing Nova, and safety numbers have hard limits
+the file can't exceed.
+"""
+from __future__ import annotations
+import copy
 import json
 import os
+import re
 import sys
-import copy
 
 APP_NAME = "Nova"
+MAX_CONFIG_BYTES = 256_000
+NAME_RE = re.compile(r"^[a-z0-9][a-z0-9 ._'-]{0,39}$")
 
 DEFAULT_CONFIG = {
     "assistant_name": "Nova",
     "voice": {
         "speak_replies": True,
-        "rate": 185,          # words per minute
-        "voice_index": 1,     # 0 = usually male, 1 = usually female on Windows
+        "rate": 185,
+        "voice_index": 1,
         "listen_timeout": 6,
     },
-    # Browser used for websites. Chrome profiles let you keep accounts separate.
     "browser": {
         "chrome_path": "C:/Program Files/Google/Chrome/Application/chrome.exe",
     },
-    # Each account maps to a Chrome profile folder name.
-    # Find yours: open Chrome with that account -> go to chrome://version -> "Profile Path".
-    # The last folder in that path ("Default", "Profile 1", ...) goes here.
+    # Find profile names: open Chrome with that account -> chrome://version -> "Profile Path".
     "accounts": {
         "personal": {"chrome_profile": "Default", "aliases": ["personal", "my", "home", "main"]},
         "school": {"chrome_profile": "Profile 1", "aliases": ["school", "student", "class", "edu"]},
     },
-    # Websites Nova knows by name. Only https links are allowed.
     "sites": {
         "youtube": {"url": "https://www.youtube.com", "default_account": "personal"},
         "google classroom": {"url": "https://classroom.google.com", "default_account": "school",
@@ -36,8 +45,7 @@ DEFAULT_CONFIG = {
         "google": {"url": "https://www.google.com", "default_account": "personal"},
         "spotify web": {"url": "https://open.spotify.com", "default_account": "personal"},
     },
-    # Desktop apps Nova is ALLOWED to open. Nothing outside this list can be launched.
-    # "launch" can be an exe path, or a protocol like "spotify:" which Windows resolves itself.
+    # "launch": a full .exe path, a Windows built-in (calc.exe), or an app link like "spotify:".
     "apps": {
         "spotify": {"launch": "spotify:", "aliases": []},
         "calculator": {"launch": "calc.exe", "aliases": ["calc"]},
@@ -49,47 +57,145 @@ DEFAULT_CONFIG = {
     },
     "safety": {
         "confirm_before_opening_apps": False,
-        "max_actions_per_minute": 12,
+        "confirm_unknown_sites": True,        # cannot be turned off (kept for clarity)
+        "max_actions_per_minute": 12,          # hard limit: 30
         "blocked_domains": [],
+        "log_command_text": True,              # False = log hides what you typed/said
     },
+}
+
+# (min, max) for numeric settings. Values outside are clamped.
+LIMITS = {
+    ("voice", "rate"): (80, 300),
+    ("voice", "voice_index"): (0, 20),
+    ("voice", "listen_timeout"): (2, 15),
+    ("safety", "max_actions_per_minute"): (1, 30),
 }
 
 
 def base_dir() -> str:
-    """Folder that holds config.json and logs: next to the .exe when frozen."""
     if getattr(sys, "frozen", False):
         return os.path.dirname(sys.executable)
     return os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 
 
+def data_dir() -> str:
+    override = os.environ.get("NOVA_DATA_DIR")
+    if override:
+        root = override
+    elif sys.platform == "win32":
+        root = os.path.join(os.environ.get("APPDATA") or os.path.expanduser("~"), APP_NAME)
+    else:
+        root = os.path.join(os.path.expanduser("~"), ".nova")
+    os.makedirs(root, exist_ok=True)
+    return root
+
+
 def config_path() -> str:
-    return os.path.join(base_dir(), "config.json")
+    return os.path.join(data_dir(), "config.json")
 
 
-def _merge(defaults: dict, user: dict) -> dict:
-    out = copy.deepcopy(defaults)
-    for k, v in user.items():
-        if isinstance(v, dict) and isinstance(out.get(k), dict):
-            out[k] = _merge(out[k], v)
+# ------------------------------------------------------------------ validation
+def _aliases(v, warn, where) -> list[str]:
+    if not isinstance(v, list):
+        return []
+    out = []
+    for a in v:
+        if isinstance(a, str) and NAME_RE.fullmatch(a.strip().lower()):
+            out.append(a.strip().lower())
         else:
-            out[k] = v
+            warn.append(f"Ignored a bad alias in {where}.")
     return out
 
 
-def load_config(path: str | None = None) -> dict:
+def sanitize(raw: dict) -> tuple[dict, list[str]]:
+    """Return (clean_config, warnings). Never raises."""
+    warn: list[str] = []
+    cfg = copy.deepcopy(DEFAULT_CONFIG)
+    if not isinstance(raw, dict):
+        return cfg, ["config.json isn't a settings object; using defaults."]
+
+    name = raw.get("assistant_name")
+    if isinstance(name, str) and 0 < len(name.strip()) <= 24 and name.strip().isprintable():
+        cfg["assistant_name"] = name.strip()
+
+    for section in ("voice", "safety"):
+        src = raw.get(section, {})
+        if not isinstance(src, dict):
+            warn.append(f"'{section}' settings were invalid; using defaults.")
+            continue
+        for key, default in DEFAULT_CONFIG[section].items():
+            if key not in src:
+                continue
+            val = src[key]
+            if isinstance(default, bool):
+                if isinstance(val, bool):
+                    cfg[section][key] = val
+                else:
+                    warn.append(f"{section}.{key} must be true/false.")
+            elif isinstance(default, int):
+                if isinstance(val, int) and not isinstance(val, bool):
+                    lo, hi = LIMITS.get((section, key), (val, val))
+                    if not lo <= val <= hi:
+                        warn.append(f"{section}.{key}={val} is outside {lo}-{hi}; limited to the nearest allowed value.")
+                    cfg[section][key] = max(lo, min(hi, val))
+                else:
+                    warn.append(f"{section}.{key} must be a whole number.")
+            elif isinstance(default, list):
+                if isinstance(val, list) and all(isinstance(x, str) for x in val):
+                    cfg[section][key] = [x.strip().lower() for x in val if x.strip()][:500]
+                else:
+                    warn.append(f"{section}.{key} must be a list of text.")
+    cfg["safety"]["confirm_unknown_sites"] = True  # not optional
+
+    b = raw.get("browser", {})
+    if isinstance(b, dict) and isinstance(b.get("chrome_path"), str):
+        cfg["browser"]["chrome_path"] = b["chrome_path"].strip()
+
+    for section, required in (("accounts", "chrome_profile"), ("sites", "url"), ("apps", "launch")):
+        src = raw.get(section)
+        if src is None:
+            continue
+        if not isinstance(src, dict):
+            warn.append(f"'{section}' was invalid; using defaults.")
+            continue
+        cfg[section] = {}
+        for key, entry in list(src.items())[:200]:
+            k = key.strip().lower() if isinstance(key, str) else ""
+            if not NAME_RE.fullmatch(k) or not isinstance(entry, dict) or not isinstance(entry.get(required), str):
+                warn.append(f"Skipped an invalid entry in {section}: {str(key)[:40]!r}.")
+                continue
+            clean = {required: entry[required].strip(), "aliases": _aliases(entry.get("aliases"), warn, f"{section}.{k}")}
+            if section == "sites":
+                da = entry.get("default_account")
+                clean["default_account"] = da if isinstance(da, str) else None
+            cfg[section][k] = clean
+
+    for site, entry in cfg["sites"].items():
+        if entry.get("default_account") and entry["default_account"] not in cfg["accounts"]:
+            warn.append(f"Site '{site}' uses an unknown account '{entry['default_account']}'.")
+            entry["default_account"] = None
+    return cfg, warn
+
+
+def load_config(path: str | None = None) -> tuple[dict, list[str]]:
     path = path or config_path()
     if not os.path.exists(path):
         save_config(DEFAULT_CONFIG, path)
-        return copy.deepcopy(DEFAULT_CONFIG)
+        return copy.deepcopy(DEFAULT_CONFIG), []
     try:
+        if os.path.getsize(path) > MAX_CONFIG_BYTES:
+            return copy.deepcopy(DEFAULT_CONFIG), ["config.json is unusually large, so I ignored it."]
         with open(path, "r", encoding="utf-8") as f:
-            return _merge(DEFAULT_CONFIG, json.load(f))
-    except (json.JSONDecodeError, OSError):
-        # Broken config -> fall back to safe defaults rather than crashing.
-        return copy.deepcopy(DEFAULT_CONFIG)
+            raw = json.load(f)
+    except (OSError, ValueError, UnicodeDecodeError):
+        return copy.deepcopy(DEFAULT_CONFIG), ["config.json couldn't be read (typo?), so I'm using defaults."]
+    return sanitize(raw)
 
 
 def save_config(cfg: dict, path: str | None = None) -> None:
     path = path or config_path()
-    with open(path, "w", encoding="utf-8") as f:
+    tmp = path + ".tmp"
+    with open(tmp, "w", encoding="utf-8") as f:
         json.dump(cfg, f, indent=2)
+    os.replace(tmp, path)

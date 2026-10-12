@@ -1,5 +1,6 @@
-customtkinter>=5.2
-pyttsx3>=2.90
-SpeechRecognition>=3.10
-PyAudio>=0.2.14
-pyinstaller>=6.0
+# Version ranges are capped so a surprise major release can't change behaviour.
+customtkinter>=5.2,<6
+pyttsx3>=2.90,<3
+SpeechRecognition>=3.10,<4
+PyAudio>=0.2.14,<0.3
+pyinstaller>=6.0,<7
