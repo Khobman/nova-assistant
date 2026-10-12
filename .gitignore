@@ -1,0 +1,12 @@
+# Build output and Python caches
+.venv/
+build/
+dist/
+*.spec
+__pycache__/
+*.pyc
+
+# Personal data - never commit these (they hold your profiles, history and logs)
+config.json
+logs/
+trust.json
