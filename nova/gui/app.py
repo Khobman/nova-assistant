@@ -454,7 +454,9 @@ class NovaApp(ctk.CTk):
             return Transcriber.shared(voice_models.whisper_dir(data, name)) \
                 if voice_models.whisper_installed(data, name) else None
         quick = {"open_site", "open_app", "search", "youtube_search", "search_in", "media", "settings", "switch",
-                 "list_windows", "chat", "undo", "extract_latest_zip", "open_folder", "find_files"}
+                 "list_windows", "chat", "undo", "extract_latest_zip", "open_folder", "find_files",
+                 "media_site", "spotify_play", "spotify_control", "youtube_play", "stream_play", "pick_on_page",
+                 "video_control", "correction", "teach"}
 
         def is_simple(text):
             from ..parser import parse

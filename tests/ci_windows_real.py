@@ -18,7 +18,7 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 DATA = os.environ.get("NOVA_CI_DATA", os.path.join(tempfile.gettempdir(), "nova-ci"))
 
 PHRASES = [
-    ("Nova, open YouTube.", "open_site", "youtube"),
+    ("Nova, open YouTube.", "media_site", "youtube"),
     ("Nova, open Spotify.", "open_app", "spotify"),
     ("Nova, open Google Classroom on my school account.", "open_site", "google classroom"),
     ("Nova, search for lo-fi music on YouTube.", "youtube_search", None),
@@ -26,6 +26,12 @@ PHRASES = [
     ("Nova, what windows are open?", "list_windows", None),
     ("Nova, next song.", "media", "next"),
     ("Nova, turn the volume up.", "media", "volume_up"),
+    ("Nova, play God's Plan by Drake.", "spotify_play", None),
+    ("Nova, play my liked songs.", "spotify_play", None),
+    ("Nova, play the second video.", "pick_on_page", None),
+    ("Nova, watch Stranger Things on Netflix.", "stream_play", "stranger things"),
+    ("Nova, skip the ad.", "video_control", "skip_ad"),
+    ("Nova, turn on shuffle.", "spotify_control", "shuffle_on"),
 ]
 
 
@@ -76,7 +82,9 @@ def speech() -> int:
     SetLogLevel(-1)
     gate = Model(models.model_dir(DATA))
     quick = {"open_site", "open_app", "search", "youtube_search", "search_in", "media", "settings", "switch",
-             "list_windows", "chat", "undo", "extract_latest_zip", "open_folder", "find_files"}
+             "list_windows", "chat", "undo", "extract_latest_zip", "open_folder", "find_files",
+                 "media_site", "spotify_play", "spotify_control", "youtube_play", "stream_play", "pick_on_page",
+                 "video_control", "correction", "teach"}
 
     def is_simple(text):
         from nova.voice.handsfree import split_wake
