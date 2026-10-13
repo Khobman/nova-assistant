@@ -309,3 +309,47 @@ def test_whisper_tampered_file_rejected(monkeypatch, tmp_path):
 ])
 def test_whisper_sources(url, ok):
     assert models.check_hf_source(url) is ok
+
+
+# ================================================================ balanced fast/accurate speech
+class FakeModel:
+    def __init__(self, text, conf):
+        self.text, self.conf, self.calls, self.error = text, conf, 0, None
+
+    def load(self):
+        return True
+
+    def transcribe_detail(self, pcm, prompt=""):
+        self.calls += 1
+        return self.text, self.conf
+
+
+def test_balanced_uses_fast_when_sure():
+    from nova.voice.stt import SpeechRecognizer
+    fast, acc = FakeModel("Nova, open YouTube", -0.04), FakeModel("Nova, open YouTube", -0.02)
+    r = SpeechRecognizer(fast, acc, "auto")
+    assert r.transcribe(b"x") == "Nova, open YouTube" and acc.calls == 0 and r.last_model == "fast"
+
+
+def test_balanced_double_checks_when_unsure_or_complex():
+    from nova.voice.stt import SpeechRecognizer
+    fast, acc = FakeModel("Nova, Flame Oncraft", -0.7), FakeModel("Nova, play Minecraft", -0.1)
+    assert SpeechRecognizer(fast, acc, "auto").transcribe(b"x") == "Nova, play Minecraft"
+    fast, acc = FakeModel("Nova, find as if I just downloaded", -0.04), FakeModel("Nova, find the zip I just downloaded", -0.05)
+    r = SpeechRecognizer(fast, acc, "auto", is_simple=lambda t: False)
+    assert r.transcribe(b"x") == "Nova, find the zip I just downloaded" and r.last_model == "accurate"
+
+
+def test_modes_and_missing_models():
+    from nova.voice.stt import SpeechRecognizer
+    fast, acc = FakeModel("a", -0.9), FakeModel("b", -0.1)
+    assert SpeechRecognizer(fast, acc, "small.en").transcribe(b"x") == "b" and fast.calls == 0
+    assert SpeechRecognizer(fast, acc, "base.en").transcribe(b"x") == "a"
+    assert SpeechRecognizer(fast, None, "auto").transcribe(b"x") == "a"          # accurate not downloaded: fine
+    assert SpeechRecognizer(None, None, "auto").transcribe(b"x") == ""
+
+
+def test_download_plan(tmp_path):
+    assert models.missing_models(str(tmp_path), "auto") == ["wake", "base.en", "small.en"]
+    assert models.missing_models(str(tmp_path), "small.en") == ["wake", "small.en"]
+    assert not models.voice_ready(str(tmp_path), "auto")

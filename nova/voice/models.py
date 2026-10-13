@@ -53,6 +53,16 @@ WHISPER_MODELS = {
     },
 }
 DEFAULT_WHISPER = "small.en"
+SPEECH_MODES = {
+    "auto": "Balanced: fast, double-checks when unsure (recommended)",
+    "small.en": "Accurate only (about 2 s per sentence)",
+    "base.en": "Fast only (under 1 s, a little less accurate)",
+}
+
+
+def mode_models(mode: str) -> list[str]:
+    """Which Whisper models a mode needs (first = required, rest = optional extras)."""
+    return {"auto": ["base.en", "small.en"], "small.en": ["small.en"], "base.en": ["base.en"]}.get(mode, ["base.en"])
 
 
 # ================================================================ source checks
@@ -214,14 +224,30 @@ def download_whisper(data_path: str, name: str = DEFAULT_WHISPER, progress=lambd
         shutil.rmtree(stage, ignore_errors=True)
 
 
-def voice_ready(data_path: str, name: str = DEFAULT_WHISPER) -> bool:
-    return is_installed(data_path) and whisper_installed(data_path, name)
+def voice_ready(data_path: str, mode: str = "auto") -> bool:
+    need = mode_models(mode)[0] if mode in SPEECH_MODES else mode
+    return is_installed(data_path) and whisper_installed(data_path, need)
 
 
-def download_all(data_path: str, name: str = DEFAULT_WHISPER, progress=lambda frac, label: None, cancel=None):
-    """Both models: the wake-word spotter, then Whisper. Progress is (fraction, label)."""
-    if not is_installed(data_path):
-        download(data_path, lambda f: progress(f * 0.08, "Wake word model"), cancel)
-    if not whisper_installed(data_path, name):
-        download_whisper(data_path, name, lambda f: progress(0.08 + f * 0.92, "Speech model"), cancel)
+def missing_models(data_path: str, mode: str = "auto") -> list[str]:
+    out = [] if is_installed(data_path) else ["wake"]
+    names = mode_models(mode) if mode in SPEECH_MODES else [mode]
+    return out + [n for n in names if not whisper_installed(data_path, n)]
+
+
+def download_all(data_path: str, mode: str = "auto", progress=lambda frac, label: None, cancel=None):
+    """Everything a mode needs: the "Nova" listener, then the Whisper model(s). Progress is (fraction, label)."""
+    todo = missing_models(data_path, mode)
+    sizes = {"wake": 40, "base.en": 150, "small.en": 490}
+    total = sum(sizes.get(t, 100) for t in todo) or 1
+    done = 0
+    labels = {"wake": "Wake word", "base.en": "Fast speech model", "small.en": "Accurate speech model"}
+    for item in todo:
+        start, share = done / total, sizes.get(item, 100) / total
+        cb = (lambda s, sh, lab: (lambda f: progress(s + f * sh, lab)))(start, share, labels.get(item, item))
+        if item == "wake":
+            download(data_path, cb, cancel)
+        else:
+            download_whisper(data_path, item, cb, cancel)
+        done += sizes.get(item, 100)
     progress(1.0, "Done")

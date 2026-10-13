@@ -296,7 +296,7 @@ def test_bad_text_settings_rejected():
     raw["voice"]["speech_model"] = "evil"
     raw["ai"]["model"] = "model; rm -rf /"
     cfg, warn = sanitize(raw)
-    assert cfg["voice"]["speech_model"] == "small.en" and cfg["ai"]["model"] == DEFAULT_CONFIG["ai"]["model"]
+    assert cfg["voice"]["speech_model"] == "auto" and cfg["ai"]["model"] == DEFAULT_CONFIG["ai"]["model"]
 
 
 def test_sanitize_rejects_non_dict():

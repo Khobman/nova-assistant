@@ -27,7 +27,7 @@ import customtkinter as ctk
 from ..brain import Assistant, ConfirmAnswer, ConfirmRequest
 from ..config import config_path, data_dir, load_config
 from ..security import SingleInstance
-from ..voice import HandsFree, Speaker, Transcriber, build_prompt, record_once
+from ..voice import HandsFree, Speaker, SpeechRecognizer, Transcriber, build_prompt, record_once
 from ..voice import models as voice_models
 from . import theme as T
 from .dialogs import ReviewDialog
@@ -440,14 +440,28 @@ class NovaApp(ctk.CTk):
     # ================================================================ voice
     @property
     def speech_model(self) -> str:
-        return self.brain.cfg["voice"].get("speech_model", voice_models.DEFAULT_WHISPER)
+        return self.brain.cfg["voice"].get("speech_model", "auto")
 
     @property
     def voice_ready(self) -> bool:
         return voice_models.voice_ready(self.brain.data_path, self.speech_model)
 
-    def transcriber(self) -> Transcriber:
-        return Transcriber.shared(voice_models.whisper_dir(self.brain.data_path, self.speech_model))
+    def transcriber(self) -> SpeechRecognizer:
+        """Fast + accurate Whisper models per the chosen mode (only the installed ones are used)."""
+        data = self.brain.data_path
+
+        def get(name):
+            return Transcriber.shared(voice_models.whisper_dir(data, name)) \
+                if voice_models.whisper_installed(data, name) else None
+        quick = {"open_site", "open_app", "search", "youtube_search", "search_in", "media", "settings", "switch",
+                 "list_windows", "chat", "undo", "extract_latest_zip", "open_folder", "find_files"}
+
+        def is_simple(text):
+            from ..parser import parse
+            from ..voice import split_wake
+            found, rest = split_wake(text)
+            return parse(rest if found else text, self.brain.cfg, catalog=self.brain.catalog).kind in quick
+        return SpeechRecognizer(get("base.en"), get("small.en"), self.speech_model, is_simple)
 
     def _preload_speech(self):
         threading.Thread(target=lambda: self.transcriber().load(), daemon=True).start()

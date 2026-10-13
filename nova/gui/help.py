@@ -228,11 +228,10 @@ class HelpWindow(ctk.CTkToplevel):
         self.model_var = ctk.StringVar(value=self.app.speech_model)
         row = ctk.CTkFrame(f, fg_color="transparent")
         row.pack(fill="x", padx=20, pady=(6, 0))
-        for key, spec in voice_models.WHISPER_MODELS.items():
-            ctk.CTkRadioButton(row, text=spec["label"] + (" - recommended" if key == voice_models.DEFAULT_WHISPER else ""),
-                               variable=self.model_var, value=key, fg_color=T.GOLD, hover_color=T.GOLD_HOVER,
-                               text_color=T.TEXT, font=(T.FONT, 12), command=self._refresh_voice
-                               ).pack(side="left", padx=(0, 18))
+        for key, label in voice_models.SPEECH_MODES.items():
+            ctk.CTkRadioButton(row, text=label, variable=self.model_var, value=key, fg_color=T.GOLD,
+                               hover_color=T.GOLD_HOVER, text_color=T.TEXT, font=(T.FONT, 12),
+                               command=self._refresh_voice).pack(anchor="w", pady=2)
         self.voice_bar = ctk.CTkProgressBar(f, progress_color=T.GOLD, fg_color=T.CARD)
         self.voice_btn = ctk.CTkButton(f, text="Download voice", width=170, fg_color=T.GOLD, hover_color=T.GOLD_HOVER,
                                        text_color=T.GOLD_INK, font=(T.FONT, 12, "bold"), command=self._download_voice)
@@ -310,18 +309,17 @@ class HelpWindow(ctk.CTkToplevel):
 
     def _refresh_voice(self):
         data, name = self.app.brain.data_path, self.model_var.get()
-        if voice_models.voice_ready(data, name):
+        missing = voice_models.missing_models(data, name)
+        names = {"wake": "\"Nova\" listener (40 MB)", "base.en": "fast model (150 MB)", "small.en": "accurate model (490 MB)"}
+        if not missing:
             self.voice_status.configure(text="✅  Voice is ready. Switch on Hands-free at the top, or press the mic.",
                                         text_color=T.OK)
             self.voice_btn.configure(state="disabled", text="Installed")
         else:
-            missing = []
-            if not voice_models.is_installed(data):
-                missing.append("wake word (40 MB)")
-            if not voice_models.whisper_installed(data, name):
-                missing.append(voice_models.WHISPER_MODELS[name]["label"].split("(")[0].strip().lower()
-                               + " speech model")
-            self.voice_status.configure(text="⚪  Not installed yet: " + ", ".join(missing) + ".", text_color=T.WARN)
+            ready = voice_models.voice_ready(data, name)
+            self.voice_status.configure(
+                text=("✅  Voice works now. Optional: " if ready else "⚪  Still needed: ")
+                + ", ".join(names.get(m, m) for m in missing) + ".", text_color=T.OK if ready else T.WARN)
             self.voice_btn.configure(state="normal", text="Download voice")
         self._save_model_choice()
 
