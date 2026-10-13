@@ -1,5 +1,6 @@
 """File sandbox, safe ZIP extraction and file tools."""
 import os
+import sys
 import zipfile
 
 import pytest
@@ -13,7 +14,7 @@ from conftest import no, run, yes
 @pytest.fixture
 def scope(home, tmp_path):
     roots = {k: str(home / k.capitalize()) for k in ("downloads", "documents", "desktop")}
-    return FileScope(roots, protected=[str(tmp_path / "data")], platform="linux")
+    return FileScope(roots, protected=[str(tmp_path / "data")], platform=sys.platform)
 
 
 def make_zip(path, entries: dict, symlink=None):
@@ -35,7 +36,7 @@ def test_scope_allows_personal_folders(scope, home):
 
 
 @pytest.mark.parametrize("bad,why", [
-    ("/etc/passwd", "personal folders"),
+    ("/etc/passwd", "folder"),          # Linux: "personal folders"; Windows: "which folder" - blocked either way
     ("Downloads/../../etc", "personal folders"),
     ("\\\\server\\share\\x", "network"),
     ("//server/share/x", "network"),
@@ -57,7 +58,10 @@ def test_scope_blocks_escapes(scope, bad, why):
 def test_scope_follows_symlinks(scope, home, tmp_path):
     outside = tmp_path / "secret"
     outside.mkdir()
-    os.symlink(outside, home / "Downloads" / "link")
+    try:
+        os.symlink(outside, home / "Downloads" / "link")
+    except OSError:     # Windows only allows symlinks with admin rights / Developer Mode
+        pytest.skip("symlinks not allowed on this PC")
     with pytest.raises(ScopeError):
         scope.resolve("Downloads/link/file.txt")
 
@@ -65,7 +69,7 @@ def test_scope_follows_symlinks(scope, home, tmp_path):
 def test_scope_protects_nova_data(home, tmp_path):
     data = home / "Documents" / "NovaData"
     data.mkdir()
-    s = FileScope({"documents": str(home / "Documents")}, protected=[str(data)], platform="linux")
+    s = FileScope({"documents": str(home / "Documents")}, protected=[str(data)], platform=sys.platform)
     with pytest.raises(ScopeError) as e:
         s.resolve(str(data / "trust.json"))
     assert "Nova's own" in str(e.value)
@@ -80,7 +84,8 @@ def test_scope_root_itself_cannot_be_moved(scope):
 
 @pytest.mark.parametrize("folder,ok", [
     ("C:\\", False), ("/", False), ("C:\\Windows\\System32", False), ("C:\\Program Files\\X", False),
-    ("C:\\Users\\me\\AppData\\Roaming", False), ("/etc", False),
+    ("C:\\Users\\me\\AppData\\Roaming", False),
+    pytest.param("/etc", False, marks=pytest.mark.skipif(sys.platform == "win32", reason="Linux system folder")),
 ])
 def test_extra_folders_must_be_safe(folder, ok):
     assert (validate_extra_folder(folder) is None) is ok

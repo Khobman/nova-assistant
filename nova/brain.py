@@ -112,7 +112,9 @@ class Assistant:
                 self.folder_warnings.append(f"Extra folder '{extra}' ignored: {err}")
             else:
                 roots[os.path.basename(os.path.normpath(extra)).lower() or extra] = extra
-        self.scope = FileScope(roots, protected=protected, platform=self.platform)
+        # File paths are always real paths on THIS computer, so the sandbox follows the real OS
+        # (self.platform can be overridden in tests to simulate app launching on another OS).
+        self.scope = FileScope(roots, protected=protected, platform=sys.platform)
         self.fetcher = self._fetcher_override or SafeFetcher(self.cfg["safety"]["blocked_domains"])
         self.llm = self._llm_override
         if self.llm is None and self.cfg["ai"].get("enabled"):
