@@ -24,6 +24,10 @@ HANDS_FREE_TEXT = [
                      "\"Hey Nova\" works too. Or say just \"Nova\", wait for the star to flare, then speak."),
     ("See what it heard", "What Nova heard appears under the star, so you can tell if it misheard you."),
     ("Answering questions", "When Nova asks you something, just answer. No need to say \"Nova\" first."),
+    ("Fixing mistakes", "If Nova mishears, say \"I meant ...\" with the right words, like \"I meant Spotify\". It "
+                        "redoes the command and remembers the fix. You can also teach it: \"when I say Mia I mean "
+                        "Maya\". Names of songs, artists and shows you play are learned automatically, so it spells "
+                        "them right next time."),
     ("Stopping", "Say \"Nova, stop\" (or just \"stop\" while it's working), press Esc, or click Stop."),
     ("Approving by voice", "You can say \"yes\" to normal questions. A spoken yes doesn't count when you asked by "
                            "voice for something risky, or after Nova read web pages: then click Allow or type yes. "
@@ -238,13 +242,33 @@ class HelpWindow(ctk.CTkToplevel):
         self.voice_btn.pack(anchor="w", padx=20, pady=8)
         self._refresh_voice()
 
-        self._h(f, "4. More apps, sites and folders", "Nova can already open anything in your Start menu. To add "
+        self._h(f, "4. Nova's browser (YouTube, Netflix ...)", "Video sites open in Nova's own browser window so it can "
+                "pick and play things for you. Sign in to YouTube, Netflix, Disney+ or Prime Video there once - Nova "
+                "never types passwords. Your normal Chrome isn't touched.")
+        row2 = ctk.CTkFrame(f, fg_color="transparent")
+        row2.pack(fill="x", padx=20, pady=(4, 6))
+        for label, url in (("Sign in to YouTube", "https://accounts.google.com/ServiceLogin?service=youtube"),
+                           ("Sign in to Netflix", "https://www.netflix.com/login")):
+            ctk.CTkButton(row2, text=label, width=150, fg_color="transparent", border_width=1, border_color=T.LINE,
+                          hover_color=T.CARD, text_color=T.TEXT, font=(T.FONT, 12),
+                          command=lambda u=url: self._open_in_nova_browser(u)).pack(side="left", padx=(0, 8))
+
+        self._h(f, "5. More apps, sites and folders", "Nova can already open anything in your Start menu. To add "
                 "websites or extra folders, choose Edit settings file from the ⋯ menu, save, then Reload settings "
                 "and approve. Details are in the README.")
         for s in ["Apps: add the full path of the .exe (right-click a shortcut → Open file location).",
                   "Extra folders for file tasks: add them under files → extra_folders."]:
             ctk.CTkLabel(f, text="•  " + s, anchor="w", justify="left", wraplength=720, text_color=TEXT,
                          font=(T.FONT, 12)).pack(fill="x", padx=20, pady=1)
+
+    def _open_in_nova_browser(self, url):
+        def work():
+            try:
+                self.app.brain.browser_session.goto(url)
+            except Exception as e:
+                self.app.after(0, lambda: self.app.show_reply(f"I couldn't open my browser ({e}).", "info", [],
+                                                              speak=False))
+        threading.Thread(target=work, daemon=True).start()
 
     def _accounts_section(self, f):
         self._h(f, "1. Your accounts", "Pick which Chrome profile is which account. Websites like YouTube or "

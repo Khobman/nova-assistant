@@ -1,4 +1,4 @@
-# Nova — Personal Desktop Assistant (v0.4)
+# Nova — Personal Desktop Assistant (v0.5)
 
 A Windows assistant you can type to or talk to hands-free. It opens any app on
 your PC, searches inside apps and sites, navigates websites, presses buttons
@@ -13,6 +13,11 @@ Press **F1** (or **Help**) in the app for the full guide.
 
 | | Say or type | Needs the AI brain? |
 |---|---|---|
+| Spotify: songs, artists, albums, playlists | "play God's Plan by Drake", "play Kendrick Lamar", "play my liked songs", "play my Current playlist" | No |
+| Spotify buttons | "like this song", "turn on shuffle", "repeat this song" | No |
+| YouTube without links | "play how black holes form on YouTube", "play the second video", "the one by Veritasium" | No |
+| Netflix / Disney+ / Prime Video | "watch Stranger Things on Netflix" | No |
+| Video controls | "skip the ad", "full screen", "turn on captions", "skip intro", "next episode" | No |
 | Open any app in your Start menu | "open photoshop", "launch OBS", "play minecraft" | No |
 | Open sites in the right account | "open classroom on my school account" | No |
 | Search inside apps and sites | "search drake on spotify", "look up earbuds on amazon", "show me pictures of red pandas" | No |
@@ -51,11 +56,24 @@ Press **F1** (or **Help**) in the app for the full guide.
 - **Hands-free:** switch it on at the top and start with **"Nova, …"** in one breath ("Nova, open YouTube").
   What Nova heard appears under the star, so you can see if it misheard. "Nova, stop" cancels.
 
+## Fixing what Nova hears
+
+Say **"I meant …"** after a mishearing ("I meant Spotify") — Nova redoes the command and remembers the fix.
+Teach it directly: **"when I say Mia I mean Maya"**. Names you play (songs, artists, shows) are learned
+automatically and given to Whisper as hints, so it spells them right next time. Sound-alike matching means
+"billy eyelash" still finds Billie Eilish. Stored in `%APPDATA%\Nova\vocab.json`.
+
+## Spotify
+
+Nova uses the Spotify app and presses its real buttons (it starts Spotify with accessibility switched on so
+it can see them). If Spotify was already open the normal way, Nova asks once to restart it.
+
 ## Nova's browser
 
-Website tasks happen in **Nova's own browser window** (your installed Chrome, or Edge, with a separate
+YouTube, Netflix, Disney+ and Prime Video (and website tasks) happen in **Nova's own browser window** (your installed Chrome, or Edge, with a separate
 Nova profile). Your normal Chrome can't be driven while it's open, and keeping them apart is safer.
-Sign in to the sites you want in Nova's window once; it remembers. Nova never types passwords.
+Sign in to the sites you want in Nova's window once (Setup has buttons for YouTube and Netflix); it remembers.
+Nova never types passwords. Say "open youtube on my personal account" to use your normal Chrome instead.
 
 ## Where your stuff lives
 
@@ -87,12 +105,13 @@ nova/brain.py           every request -> execute_tool() (the one action path)
 nova/parser.py          instant commands (no AI) ; nova/understand.py  forgiving name matching
 nova/catalog.py         Start menu apps          ; nova/browser.py     Nova's browser (Playwright)
 nova/desktop.py         app control (UI Automation) with its hard limits
+nova/media/             Spotify, YouTube, Netflix control + result matching ; nova/vocab.py  learned words
 nova/agent/             local AI (Ollama) + multi-step task loop
 nova/tools/             every ability: apps, search, browse, desktop, web, files, talk
 nova/security/          tiers, guard, validators, file sandbox, safe web, integrity, audit
 nova/voice/             Whisper speech-to-text, "Nova" listener, sentence detection, downloads
 nova/gui/               main window, the star, Help guide, dialogs
-tests/                  336 tests incl. a real browser and prompt-injection attacks
+tests/                  366 tests incl. a real browser and prompt-injection attacks
 ```
 
 ## Version history

@@ -6,7 +6,7 @@ from nova.media.spotify import parse_request
 from nova.understand import phonetic_phrase, score
 from nova.vocab import Vocabulary
 
-from conftest import FakeChannel, run
+from conftest import FakeChannel, no, run, yes
 
 
 # ---------------------------------------------------------------- choosing results (real labels seen in Spotify)
@@ -111,3 +111,74 @@ def test_successful_plays_teach_names(make_assistant, monkeypatch):
         "Play", lambda: ToolResult("Playing God's Plan by Drake on Spotify."), signature="x"))
     run(a, "play gods plan by drake")
     assert {"God's Plan", "Drake"} <= set(a.vocab.names)
+
+
+# ---------------------------------------------------------------- media tools (controllers faked)
+def test_spotify_play_tool(make_assistant, monkeypatch):
+    import nova.media.spotify as sp
+    calls = []
+    monkeypatch.setattr(sp.SpotifyController, "play", lambda self, req, kind="", restart_ok=False:
+                        calls.append((req, kind, restart_ok)) or "Playing God's Plan by Drake on Spotify.")
+    a = make_assistant()
+    a.desktop = type("D", (), {"call": lambda self, fn, timeout=30: fn()})()
+    ch = run(a, "play gods plan by drake")
+    assert calls == [("gods plan by drake", "", False)] and "God's Plan" in ch.last and not ch.confirms
+
+
+def test_spotify_restart_asks_first(make_assistant, monkeypatch):
+    import nova.media.spotify as sp
+    calls = []
+
+    def ensure(self, uri=None):
+        raise sp.NeedsRestart("hidden")
+    monkeypatch.setattr(sp.SpotifyController, "ensure", ensure)
+    monkeypatch.setattr(sp.SpotifyController, "play", lambda self, req, kind="", restart_ok=False:
+                        calls.append(restart_ok) or "Playing X on Spotify.")
+    monkeypatch.setattr(sp, "installed", lambda: True)
+    a = make_assistant(platform="win32")
+    a.desktop = type("D", (), {"call": lambda self, fn, timeout=30: fn()})()
+    ch = run(a, "play drake", answers=[no()])
+    assert ch.confirms[0].tier.name == "MEDIUM" and "restart" in ch.confirms[0].warnings[0] and calls == []
+    ch = run(a, "play drake", answers=[yes("typed")])
+    assert calls == [True]
+
+
+def test_pick_falls_back_to_youtube_search(make_assistant, monkeypatch):
+    import nova.media.web as web
+    from nova.browser import BrowserError
+
+    def pick(session, req):
+        raise BrowserError("nothing on the page")
+    monkeypatch.setattr(web, "pick_on_page", pick)
+    monkeypatch.setattr(web, "youtube_play", lambda s, q: {"title": f"Video about {q}", "by": "Chan", "playing": True})
+    a = make_assistant()
+    a.browser = object()
+    ch = run(a, "play the minecraft one")
+    assert "Video about minecraft" in ch.last
+
+
+def test_netflix_asks_which_profile(make_assistant, monkeypatch):
+    import nova.media.web as web
+    tries = []
+
+    def play(session, service, title, profile=None):
+        tries.append(profile)
+        if not profile:
+            raise web.ProfileNeeded(["Khubayb", "Kids"])
+        return {"title": "Stranger Things", "by": "", "playing": True}
+    monkeypatch.setattr(web, "stream_play", play)
+    a = make_assistant()
+    a.browser = object()
+    ch = run(a, "watch stranger things on netflix", asks=["khubayb"])
+    assert tries == [None, "khubayb"] and "Stranger Things" in ch.last and "Kids" in ch.questions[0]
+
+
+def test_video_sites_open_in_novas_browser(make_assistant, monkeypatch, opened):
+    a = make_assistant()
+    visited = []
+    a.browser = type("B", (), {"goto": lambda self, url: visited.append(url) or {"title": "YouTube", "url": url,
+                                                                                    "items": []}})()
+    run(a, "open youtube")
+    assert visited == ["https://www.youtube.com"] and opened == []
+    run(a, "open youtube on my personal account")                  # naming an account -> your own Chrome
+    assert opened and opened[-1][0] == "https://www.youtube.com"

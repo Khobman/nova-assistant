@@ -59,6 +59,12 @@ def open_app(name: str, cfg: dict) -> str:
         raise ActionError("the app failed a final safety check")
     if sys.platform != "win32":
         return f"(Test mode) would open {name} via {launch}."
+    if launch.lower() == "spotify:":
+        from .media.spotify import spotify_exe
+        exe = spotify_exe()
+        if exe:     # open it with accessibility on, so "play ..." can press its buttons right away
+            subprocess.Popen([exe, "--force-renderer-accessibility"], close_fds=True)
+            return f"Opening {name}."
     try:
         if len(launch) > 2 and launch[1] == ":" and launch[2] in "\\/":
             subprocess.Popen([launch], cwd=os.path.dirname(launch), close_fds=True)

@@ -1,4 +1,4 @@
-# Nova Security Design (v0.4)
+# Nova Security Design (v0.5)
 
 This file explains what Nova protects against, how, and what it does **not**
 protect against. Read it before adding features: every new feature must follow
@@ -143,6 +143,20 @@ apps is **HIGH**; elsewhere outside a search box it is MEDIUM. Same label rules 
 Nova reads the Start menu list through the Windows shell and opens an entry exactly like clicking it
 (`explorer.exe shell:AppsFolder\<AppID>`). Entries are refused if they are system/scripting tools (by
 name and by program file), not real .exe programs, in temp/download folders, or web links.
+
+### 6d2. Music and video (v0.5)
+Spotify: Nova starts Spotify with `--force-renderer-accessibility` (a Chromium switch that only exposes
+its buttons to screen readers - no network port is opened) and presses buttons by name only inside the
+section it means: search results (`main-view`), your library (`Desktop_LeftSidebar_Id`) or the player bar
+(`Now playing bar`). Player-bar buttons are read before pressing, so "turn on shuffle" never turns it off
+and "like" never toggles an already-liked song. Restarting Spotify (if it was opened without
+accessibility) is MEDIUM. YouTube / Netflix / Disney+ / Prime Video run in Nova's browser with all its page
+checks; links Nova opens must stay on the service's own domain. Nova never signs in for you.
+
+### 6d3. Personal vocabulary (v0.5)
+Learned corrections are text-for-text swaps on what Nova heard. A correction can never add a risky word
+you didn't say (delete, send, buy, install, password, run ...), entries are capped in length and number,
+and a tampered `vocab.json` is filtered on load. Risky actions still need your OK or click as always.
 
 ### 6e. Speech models — T19
 Every Whisper file is pinned to a SHA-256 fingerprint and exact size in the code, from a pinned repository

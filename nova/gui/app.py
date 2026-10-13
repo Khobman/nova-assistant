@@ -35,16 +35,16 @@ from .help import HelpWindow
 from .star import Star
 from .widgets import Chip, ConfirmCard, SourcesCard
 
-VERSION = "0.4"
+VERSION = "0.5"
 CONFIRM_TIMEOUT = 60
 ASK_TIMEOUT = 120
 CHIPS = [
+    ("Play my liked songs", "play my liked songs"),
+    ("Pause", "pause"),
+    ("Next song", "next song"),
     ("YouTube", "open youtube"),
     ("Classroom", "open google classroom"),
-    ("Spotify", "open spotify"),
-    ("Pause music", "pause"),
     ("Unzip latest download", "extract the zip i just downloaded"),
-    ("Downloads", "open my downloads folder"),
 ]
 
 
@@ -217,8 +217,8 @@ class NovaApp(ctk.CTk):
                                      hover_color=T.CARD_HOVER, text_color=T.TEXT, font=(T.FONT, 18),
                                      command=self.start_listening)
         self.mic_btn.pack(side="left", padx=(6, 4), pady=6)
-        self.entry = ctk.CTkEntry(bar, placeholder_text="Ask or tell me anything — “search lofi on Spotify”, "
-                                                        "“find the zip I just downloaded”",
+        self.entry = ctk.CTkEntry(bar, placeholder_text="Ask or tell me anything — “play Blinding Lights”, "
+                                                        "“watch Stranger Things on Netflix”",
                                   height=44, border_width=0, fg_color=T.PANEL, text_color=T.TEXT,
                                   placeholder_text_color=T.FAINT, font=(T.FONT, 14))
         self.entry.pack(side="left", fill="x", expand=True, padx=(4, 6))
