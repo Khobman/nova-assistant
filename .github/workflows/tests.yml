@@ -14,3 +14,6 @@ jobs:
           python-version: "3.13"
       - run: pip install -r requirements-dev.txt
       - run: python -m pytest -q
+      - name: Real voice model download (Windows)
+        if: runner.os == 'Windows'
+        run: python -c "from nova.voice import models; p = models.download('ci_data'); import vosk; vosk.Model(p); print('voice model OK:', p)"

@@ -4,12 +4,24 @@ import os
 import shutil
 import tempfile
 
-from ..security import validators
 from ..security.files import ScopeError, extract_zip_safely, inspect_zip
 
 MODEL_NAME = "vosk-model-small-en-us-0.15"
 MODEL_URL = f"https://alphacephei.com/vosk/models/{MODEL_NAME}.zip"
 MAX_DOWNLOAD = 120 * 1024 * 1024
+ALLOWED_HOSTS = {"alphacephei.com"}     # the official Vosk project site
+
+
+def check_source(url: str) -> bool:
+    """The model can only come from the official Vosk site over https.
+
+    (The normal link checker blocks .zip links on purpose - so web pages can't make
+    Nova download things - so this one fixed, built-in address gets its own exact check.)
+    """
+    from urllib.parse import urlsplit
+    u = urlsplit(url)
+    return (u.scheme == "https" and (u.hostname or "").lower() in ALLOWED_HOSTS and u.port in (None, 443)
+            and not u.username and not u.password and u.path.startswith("/vosk/models/") and u.path.endswith(".zip"))
 
 
 def model_dir(data_path: str) -> str:
@@ -25,7 +37,7 @@ def download(data_path: str, progress=lambda frac: None, cancel=None) -> str:
     """Download + safely extract the model. Returns the model folder. Raises RuntimeError with a friendly message."""
     if is_installed(data_path):
         return model_dir(data_path)
-    if not validators.validate_url(MODEL_URL, set(), []).allowed:
+    if not check_source(MODEL_URL):
         raise RuntimeError("Model link failed the safety check.")
     import httpx
     models = os.path.join(data_path, "models")
@@ -35,8 +47,8 @@ def download(data_path: str, progress=lambda frac: None, cancel=None) -> str:
         with os.fdopen(fd, "wb") as out, httpx.stream("GET", MODEL_URL, follow_redirects=True, timeout=30) as r:
             if r.status_code != 200:
                 raise RuntimeError(f"Download failed (error {r.status_code}).")
-            if not str(r.url).startswith("https://"):
-                raise RuntimeError("Download was redirected to an insecure address.")
+            if not check_source(str(r.url)):
+                raise RuntimeError("The download was redirected somewhere unexpected, so I stopped.")
             total = int(r.headers.get("content-length") or 0)
             got = 0
             for chunk in r.iter_bytes():

@@ -151,3 +151,55 @@ def test_risky_tools_have_correct_tiers():
     assert box.get("open_url").tier == Tier.MEDIUM
     assert box.get("undo_last_change").tier == Tier.MEDIUM
     assert all(policy.get(n).tier == Tier.FORBIDDEN for n, _ in policy.FORBIDDEN)
+
+
+# ================================================================ voice model download
+def test_voice_model_link_passes_its_own_check():
+    from nova.voice import models
+    assert models.check_source(models.MODEL_URL)
+
+
+@pytest.mark.parametrize("url", [
+    "http://alphacephei.com/vosk/models/x.zip",                 # not https
+    "https://alphacephei.com.evil.ru/vosk/models/x.zip",       # lookalike host
+    "https://evil.com/vosk/models/x.zip",
+    "https://alphacephei.com@evil.com/vosk/models/x.zip",      # @ trick
+    "https://alphacephei.com:8443/vosk/models/x.zip",
+    "https://alphacephei.com/other/x.zip",
+    "https://alphacephei.com/vosk/models/x.exe",
+])
+def test_voice_model_source_is_pinned(url):
+    from nova.voice import models
+    assert not models.check_source(url)
+
+
+def test_voice_model_download_end_to_end(tmp_path, monkeypatch):
+    """Fake the network; check the real install path (inspect, extract, move into place)."""
+    import io
+    import zipfile
+    import httpx
+    from nova.voice import models
+    buf = io.BytesIO()
+    with zipfile.ZipFile(buf, "w") as z:
+        z.writestr(f"{models.MODEL_NAME}/am/final.mdl", "m")
+        z.writestr(f"{models.MODEL_NAME}/conf/model.conf", "c")
+    data = buf.getvalue()
+
+    class Resp:
+        status_code, url, headers = 200, models.MODEL_URL, {"content-length": str(len(data))}
+        def iter_bytes(self):
+            yield data
+        def __enter__(self):
+            return self
+        def __exit__(self, *a):
+            return False
+    monkeypatch.setattr(httpx, "stream", lambda *a, **k: Resp())
+    seen = []
+    assert models.download(str(tmp_path), progress=seen.append) == models.model_dir(str(tmp_path))
+    assert models.is_installed(str(tmp_path)) and seen[-1] == 1.0
+
+    Resp.url = "https://evil.com/vosk/models/x.zip"                 # redirected elsewhere -> refused
+    other = tmp_path / "other"
+    with pytest.raises(RuntimeError, match="redirected"):
+        models.download(str(other))
+    assert not models.is_installed(str(other))
