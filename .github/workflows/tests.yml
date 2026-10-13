@@ -16,7 +16,13 @@ jobs:
       - name: Browser for the real-browser tests (Linux)
         if: runner.os == 'Linux'
         run: python -m playwright install --with-deps chromium
-      - run: python -m pytest -q
+      - name: Tests
+        shell: bash
+        run: python -m pytest -q -p no:cacheprovider 2>&1 | tee pytest.log; exit ${PIPESTATUS[0]}
+      - name: Report
+        if: always()
+        shell: bash
+        run: python tests/ci_report.py pytest.log "pytest-${{ runner.os }}"
 
   windows-real:
     runs-on: windows-latest
@@ -34,9 +40,11 @@ jobs:
       - name: Real speech -> command
         env:
           NOVA_CI_DATA: ${{ runner.temp }}\nova-ci
-        run: python tests/ci_windows_real.py speech
+        shell: bash
+        run: python tests/ci_windows_real.py speech 2>&1 | tee speech.log; exit ${PIPESTATUS[0]}
       - name: Real app control (Notepad)
-        run: python tests/ci_windows_real.py apps
+        shell: bash
+        run: python tests/ci_windows_real.py apps 2>&1 | tee apps.log; exit ${PIPESTATUS[0]}
       - name: Build Nova.exe
         shell: cmd
         run: |
@@ -53,6 +61,13 @@ jobs:
         shell: pwsh
         run: |
           $p = Start-Process -FilePath dist\Nova\Nova.exe -ArgumentList '--selftest', "$env:RUNNER_TEMP\selftest.json", '--speech-model', "$env:RUNNER_TEMP\nova-ci\models\whisper-small.en", '--wav', "$env:RUNNER_TEMP\nova-ci\p0_16k.wav" -Wait -PassThru
-          Get-Content "$env:RUNNER_TEMP\selftest.json"
+          Get-Content "$env:RUNNER_TEMP\selftest.json" | Tee-Object selftest.log
           "{0:N0} MB" -f ((Get-ChildItem dist\Nova -Recurse | Measure-Object Length -Sum).Sum / 1MB)
           exit $p.ExitCode
+      - name: Report
+        if: always()
+        shell: bash
+        run: |
+          python tests/ci_report.py speech.log speech
+          python tests/ci_report.py apps.log apps
+          python tests/ci_report.py selftest.log selftest

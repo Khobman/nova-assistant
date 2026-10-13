@@ -1,4 +1,4 @@
-# Nova Security Design (v0.3)
+# Nova Security Design (v0.4)
 
 This file explains what Nova protects against, how, and what it does **not**
 protect against. Read it before adding features: every new feature must follow
@@ -22,7 +22,11 @@ protect against. Read it before adding features: every new feature must follow
 | **T12** | **File-system escape** | `Downloads\..\..\Windows`, a symlink/junction, `file.txt:hidden`, `CON`, a network share |
 | **T13** | **Malicious ZIPs** | "zip slip" paths, symlink entries, zip bombs, hidden programs |
 | **T14** | **SSRF via research** | A link that redirects to your router (`192.168.1.1`) or a name that resolves to a local address |
-| **T15** | **Data leaving the PC** | The AI provider being swapped for a remote server that receives your requests and files |
+| T15 | Data leaving the PC | The AI provider being swapped for a remote server that receives your requests and files |
+| **T16** | **Acting as you online** | A tricked AI clicks "Buy", "Send" or "Post", or types your details into a form |
+| **T17** | **Command execution through apps** | Typing `cmd` into File Explorer's address bar, the Run box, a terminal, or a code editor's terminal |
+| **T18** | **Credential theft** | Nova typing a password or card number into a (fake) page |
+| **T19** | **Tampered speech model** | A swapped model file on the download server |
 
 ## The architecture in one picture
 
@@ -47,8 +51,10 @@ protect against. Read it before adding features: every new feature must follow
 Every tool registers a capability with a risk tier (`nova/security/policy.py`).
 Unregistered = refused. Nine dangerous capabilities are pre-registered as
 FORBIDDEN so no tool can ever use those names: run commands/scripts, run
-program files, change system settings, install software, send messages,
-make payments, enter passwords, permanent delete, edit Nova's own settings.
+program files, change system settings, install software, send messages or
+pay on its own, enter passwords, permanent delete, edit Nova's own settings.
+(Sending/buying through a website or app is possible only as a HIGH,
+click-only step - Nova never does it on its own.)
 The AI only ever *asks* for tools; each request goes through the same gate as
 a typed command. Some tools (opening a source link you clicked) are marked
 `for_agent=False`, so the AI can't use them to skip a question.
@@ -56,9 +62,9 @@ a typed command. Some tools (opening a source link you clicked) are marked
 | Tier | Examples | Confirmation |
 |------|----------|--------------|
 | SAFE | talk, progress updates, ask you a question | none |
-| LOW | open approved apps/sites, search, read web pages, find files, extract a ZIP into a new folder, move/copy/rename without replacing | none (logged, rate limited, undoable) |
-| MEDIUM | unknown/lookalike/shortened links, moving >20 items, ZIPs containing programs, undo | yes — typed/click only if requested by voice **or** the task read web content |
-| HIGH | delete (Recycle Bin), replace existing files | **click only** |
+| LOW | open apps/sites, search in apps, media keys, look at / navigate pages and apps, ordinary clicks, typing in search boxes, find files, extract ZIPs, move/copy without replacing | none (logged, rate limited, undoable) |
+| MEDIUM | unfamiliar/lookalike/shortened links, submitting forms, Confirm/Share/Sign-out buttons, typing after reading web content, moving >20 items, ZIPs with programs | yes — typed/click only if requested by voice **or** the task read web content |
+| HIGH | Send/Post/Buy/Pay/Delete/Install buttons, Enter in chat apps, delete (Recycle Bin), replace files | **click only** |
 | FORBIDDEN | see above | never |
 
 ### 2. Prompt-injection defences — T11
@@ -113,6 +119,36 @@ refused both when loading settings and when connecting. AI settings are under
 tamper protection. Proxies are ignored for this connection. No paid service is
 contacted.
 
+### 6b. Nova's browser — T4, T14, T16, T18
+Website tasks run in a separate Chrome/Edge window with its own profile (Playwright, no remote-debugging
+port). Every page load, including links and redirects, is checked before it happens: http/https only, no
+local-network or raw-IP hosts, no blocked domains, no download links; downloads are switched off. Blocked
+clicks return to the previous page. Password, card and one-time-code boxes are never typed into (checked
+when the page is read AND again at the moment of typing), and card-number-looking text is refused.
+Clicks are graded by the button's label: Send / Post / Buy / Pay / Order / Delete / Transfer / Upload /
+Install / Download are **HIGH (click only)**; Submit / Confirm / Share / Reply / Accept / Sign out / Add to
+cart are MEDIUM. Pressing Enter outside a search box is MEDIUM. Opening an unfamiliar site asks first.
+Page text is untrusted: once read, anything typed outside a search box needs a typed/clicked OK.
+
+### 6c. App control — T16, T17, T18
+Uses Windows UI Automation (named buttons, not screen coordinates). Never touches: terminals, PowerShell,
+Command Prompt, Windows Terminal, File Explorer, the Run box, Start menu/search, Task Manager, Windows
+Settings, Control Panel, MMC tools, code editors/IDEs, remote-desktop tools, password managers, sign-in/UAC
+windows, or Nova itself — checked when looking AND again right before every click or key. Keys come from
+a fixed safe list (no Windows-key shortcuts, Alt+F4, Ctrl+Alt+Del, Delete). Text is typed as plain
+characters, never as shortcuts, and a newline is never sent by accident. Enter (or submit) in chat/email
+apps is **HIGH**; elsewhere outside a search box it is MEDIUM. Same label rules as the browser.
+
+### 6d. Opening Start menu apps — T1, T5
+Nova reads the Start menu list through the Windows shell and opens an entry exactly like clicking it
+(`explorer.exe shell:AppsFolder\<AppID>`). Entries are refused if they are system/scripting tools (by
+name and by program file), not real .exe programs, in temp/download folders, or web links.
+
+### 6e. Speech models — T19
+Every Whisper file is pinned to a SHA-256 fingerprint and exact size in the code, from a pinned repository
+revision; any mismatch is deleted. Hosts are limited to Hugging Face and its CDN (*.hf.co), re-checked on
+every redirect. Installs are atomic. Listening is fully offline.
+
 ### 7. Links, apps, browser — T2, T4, T5, T10 (from v0.2)
 Lookalike detection, 90 banned system/scripting tools, no shells, `--` before
 URLs, profile-name validation, built-ins run from the Windows folder only,
@@ -131,8 +167,8 @@ speaks. Spoken "yes" doesn't count for voice-initiated or tainted MEDIUM
 actions; HIGH always needs a click. "Nova stop" / "stop" cancels a task.
 
 ### 10. Limits, kill switch, admin lock, single instance — T7, T8
-Max 15 steps per task (configurable 3–25), 4 tool calls per step, 4 minutes per
-task; 12 actions/min (hard max 30); same action 3× in 10 s refused; **3
+Max 15 *actions* per task (configurable 3–25; looking at pages/apps/files doesn't count, but total rounds
+are capped at 3x), 4 tool calls per step, 7 minutes per task; looking isn't rate limited; 12 actions/min (hard max 30); same action 3× in 10 s refused; **3
 security blocks within a minute pause Nova automatically**. Stop button / Esc /
 "Nova stop" cancels the current task; Pause blocks everything. Admin mode
 refuses all actions. One copy at a time. Questions expire (60 s for yes/no,
@@ -155,7 +191,12 @@ detected (Log button).
   That's why changes are undoable, deletes go to the Recycle Bin, and risky
   steps ask first.
 - **Voice spoofing for LOW actions:** someone near the mic can make Nova open
-  saved apps/sites or move files without replacing (undoable).
+  apps/sites, search, change the volume, or move files without replacing (undoable).
+- **App control uses a deny-list.** Nova refuses known dangerous apps (terminals, Explorer, editors,
+  password managers...). An unusual app that can run commands might not be on the list; Enter outside a
+  search box always asks, which is the backstop. Tell Nova's maintainer about any such app.
+- **Button labels can lie.** A site could label a "Buy" button "Continue". Nova grades clicks by label, and
+  shows you what it's about to click; read approval cards carefully on shopping and banking sites.
 - **Websites themselves:** after Nova opens a link, Chrome's own protection takes over.
 - **DNS check race:** the DNS answer is checked just before connecting; a very
   fast-changing DNS record could in theory differ. The URL rules still apply.
