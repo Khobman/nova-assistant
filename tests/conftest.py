@@ -12,6 +12,39 @@ from nova.agent.llm import LLMReply, ToolCall  # noqa: E402
 from nova.brain import ConfirmAnswer  # noqa: E402
 
 
+class _NoLaunch:
+    """Stands in for the subprocess module inside Nova during tests: records instead of starting programs."""
+
+    def __init__(self):
+        self.calls = []
+
+    def Popen(self, args, **kw):          # noqa: N802
+        self.calls.append(args)
+
+    def run(self, args, **kw):
+        self.calls.append(args)
+
+
+@pytest.fixture(autouse=True)
+def no_real_side_effects(monkeypatch):
+    """Tests must never open apps, Settings pages, folders or press keys on the PC running them
+    (build.bat runs these tests on your own computer)."""
+    import nova.actions
+    import nova.catalog
+    import nova.tools.files
+    import nova.tools.search
+    import nova.winctl
+    fake = _NoLaunch()
+    for mod in (nova.actions, nova.catalog, nova.tools.files):
+        monkeypatch.setattr(mod, "subprocess", fake)
+    monkeypatch.setattr(os, "startfile", lambda *a, **k: fake.calls.append(a), raising=False)
+    monkeypatch.setattr(nova.tools.search, "press_media", lambda *a, **k: None)
+    monkeypatch.setattr(nova.winctl, "focus", lambda h: True)
+    import nova.desktop
+    monkeypatch.setattr(nova.desktop, "_send", lambda events: None)
+    return fake
+
+
 @pytest.fixture(autouse=True)
 def no_real_chrome(monkeypatch, tmp_path):
     """Tests must never read the real Chrome profiles on the PC running them."""

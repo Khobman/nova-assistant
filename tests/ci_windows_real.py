@@ -30,12 +30,20 @@ PHRASES = [
 
 
 def say_to_wav(text: str, path: str) -> None:
-    import pyttsx3
-    eng = pyttsx3.init()
-    eng.setProperty("rate", 170)
-    eng.save_to_file(text, path)
-    eng.runAndWait()
-    eng.stop()
+    """Windows' built-in voice speaks straight into a 16 kHz mono WAV file."""
+    import pythoncom
+    import win32com.client
+    pythoncom.CoInitialize()
+    fmt = win32com.client.Dispatch("SAPI.SpAudioFormat")
+    fmt.Type = 18                                      # SAFT16kHz16BitMono
+    stream = win32com.client.Dispatch("SAPI.SpFileStream")
+    stream.Format = fmt
+    stream.Open(path, 3)                               # create for writing
+    voice = win32com.client.Dispatch("SAPI.SpVoice")
+    voice.AudioOutputStream = stream
+    voice.Rate = 0
+    voice.Speak(text)
+    stream.Close()
 
 
 def to_16k_mono(path: str) -> bytes:
@@ -76,6 +84,8 @@ def speech() -> int:
         wav = os.path.join(DATA, f"p{i}.wav")
         say_to_wav(text, wav)
         pcm = to_16k_mono(wav)
+        a = np.frombuffer(pcm, dtype=np.int16).astype(np.float32)
+        print(f"   audio: {len(a) / 16000:.1f}s, loudness {np.sqrt(np.mean(a * a)) if len(a) else 0:.0f}")
         with wave.open(os.path.join(DATA, f"p{i}_16k.wav"), "wb") as w:     # for the packaged-app self-test
             w.setnchannels(1)
             w.setsampwidth(2)

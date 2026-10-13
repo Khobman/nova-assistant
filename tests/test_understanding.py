@@ -153,10 +153,14 @@ def test_media_repeats_are_not_blocked(make_assistant, monkeypatch):
     assert pressed == ["next"] * 5
 
 
-def test_settings_pages(cfg, make_assistant):
+def test_settings_pages(cfg, make_assistant, monkeypatch):
+    import nova.tools.search as search
+    opened = []
+    monkeypatch.setattr(search.sys, "platform", "win32")
+    monkeypatch.setattr(search.os, "startfile", lambda u: opened.append(u), raising=False)
     assert p("open bluetooth settings", cfg)[:2] == ("settings", "bluetooth")
     ch = run(make_assistant(), "sound settings")
-    assert "ms-settings:sound" in ch.last
+    assert opened == ["ms-settings:sound"] and "sound settings" in ch.last
 
 
 def test_fuzzy_threshold_rejects_nonsense():
