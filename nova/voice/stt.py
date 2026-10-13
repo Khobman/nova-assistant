@@ -30,9 +30,10 @@ def build_prompt(names: list[str], assistant: str = "Nova") -> str:
 
 
 class Transcriber:
-    def __init__(self, model_dir: str, threads: int | None = None):
+    def __init__(self, model_dir: str, threads: int | None = None, beam_size: int = 1):
         self.model_dir = model_dir
         self.threads = threads or max(2, min(8, (os.cpu_count() or 4) // 2))
+        self.beam_size = beam_size          # 1 = fastest; commands are short and the name prompt keeps it accurate
         self._model = None
         self._lock = threading.Lock()
         self.error: str | None = None
@@ -65,7 +66,7 @@ class Transcriber:
         audio = np.frombuffer(pcm, dtype=np.int16).astype(np.float32) / 32768.0
         with self._lock:     # CTranslate2 models are safe to share, but one at a time keeps the CPU calm
             segments, _info = self._model.transcribe(
-                audio, language="en", beam_size=3, best_of=3, temperature=0.0, vad_filter=False,
+                audio, language="en", beam_size=self.beam_size, temperature=0.0, vad_filter=False,
                 condition_on_previous_text=False, without_timestamps=True, initial_prompt=prompt or None,
                 no_speech_threshold=0.6, log_prob_threshold=-1.0)
             parts = [s.text for s in segments if getattr(s, "no_speech_prob", 0) < 0.8]

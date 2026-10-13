@@ -113,6 +113,13 @@ def speech() -> int:
         print(f"{'PASS' if ok else 'FAIL'}  {text!r} -> {cmd!r} -> {intent.kind if intent else None} "
               f"{intent.target if intent else ''}  ({len(utts)} utterance(s), {dt:.1f}s)")
     print(f"{len(PHRASES) - failures}/{len(PHRASES)} understood")
+    # speed comparison: beam 1 vs 3, and the smaller base.en model
+    for label, tr2 in (("small beam1", tr), ("small beam3", Transcriber(models.whisper_dir(DATA, "small.en"), beam_size=3))):
+        tr2.load()
+        t1 = time.time()
+        texts = [tr2.transcribe(to_16k_mono(os.path.join(DATA, f"p{i}.wav")), prompt) for i in range(len(PHRASES))]
+        print(f"SPEED {label}: {(time.time() - t1) / len(PHRASES):.2f}s per sentence, threads={tr2.threads} :: "
+              + " | ".join(texts))
     return 1 if failures > 1 else 0           # allow one slip from the robotic test voice
 
 
