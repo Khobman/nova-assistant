@@ -41,6 +41,7 @@ DEFAULT_CONFIG = {
     },
     "browser": {
         "chrome_path": "C:/Program Files/Google/Chrome/Application/chrome.exe",
+        "default_account": "personal",  # used for searches and links when you don't name an account
     },
     # Find profile names: open Chrome with that account -> chrome://version -> "Profile Path".
     "accounts": {
@@ -181,6 +182,9 @@ def sanitize(raw: dict) -> tuple[dict, list[str]]:
     b = raw.get("browser", {})
     if isinstance(b, dict) and isinstance(b.get("chrome_path"), str):
         cfg["browser"]["chrome_path"] = b["chrome_path"].strip()
+    if isinstance(b, dict) and "default_account" in b:
+        da = b["default_account"]
+        cfg["browser"]["default_account"] = da.strip().lower() if isinstance(da, str) and da.strip() else None
 
     for section, required in (("accounts", "chrome_profile"), ("sites", "url"), ("apps", "launch")):
         src = raw.get(section)
@@ -201,6 +205,9 @@ def sanitize(raw: dict) -> tuple[dict, list[str]]:
                 clean["default_account"] = da if isinstance(da, str) else None
             cfg[section][k] = clean
 
+    if cfg["browser"].get("default_account") and cfg["browser"]["default_account"] not in cfg["accounts"]:
+        warn.append(f"browser.default_account '{cfg['browser']['default_account']}' isn't one of your accounts.")
+        cfg["browser"]["default_account"] = None
     for site, entry in cfg["sites"].items():
         if entry.get("default_account") and entry["default_account"] not in cfg["accounts"]:
             warn.append(f"Site '{site}' uses an unknown account '{entry['default_account']}'.")

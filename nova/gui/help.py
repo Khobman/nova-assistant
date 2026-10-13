@@ -9,6 +9,7 @@ import threading
 
 import customtkinter as ctk
 
+from .. import chrome_profiles
 from ..security.policy import FORBIDDEN
 from ..tools import CATEGORY_ORDER
 from ..voice import models as voice_models
@@ -17,8 +18,8 @@ from .theme import (ACCENT, ACCENT_HOVER, BG, CARD, FONT, MONO, MUTED, OK, PANEL
 HANDS_FREE_TEXT = [
     ("Turn it on", "Flip the 'Hands-free' switch on the left. The first time, Nova downloads a free offline "
                    "speech model (about 40 MB)."),
-    ("Wake me up", "Say \"Hey Nova\" or \"Nova\" followed by what you want, e.g. \"Hey Nova, open Spotify\". "
-                   "You can also say \"Hey Nova\", wait for the chime/blue orb, then say the command."),
+    ("Wake me up", "Start with \"Nova\", then what you want: \"Nova, open Spotify\". (\"Hey Nova\" works too.) "
+                   "You can also say just \"Nova\", wait for the blue orb, then say the command."),
     ("Answering me", "When Nova asks you something, just answer - no need to say \"Nova\" first."),
     ("Stopping", "Say \"Nova stop\" (or just \"stop\" while it's working), press Esc, or click Stop."),
     ("Approvals by voice", "You can say \"yes\" for normal approvals. For safety, a spoken yes doesn't count when "
@@ -182,8 +183,9 @@ class HelpWindow(ctk.CTkToplevel):
                          font=(FONT, 12)).pack(fill="x", padx=12, pady=(2, 8))
 
     def _tab_setup(self, f):
+        self._accounts_section(f)
         # ---- AI brain
-        self._h(f, "1. The free AI brain (Ollama)", "Lets Nova understand anything you say, do multi-step tasks and "
+        self._h(f, "2. The free AI brain (Ollama)", "Lets Nova understand anything you say, do multi-step tasks and "
                 "summarize research. It runs on your PC: free, private, works offline. No account, no fees.")
         self.ai_label = ctk.CTkLabel(f, text="", anchor="w", font=(FONT, 12, "bold"))
         self.ai_label.pack(fill="x", padx=10)
@@ -203,7 +205,7 @@ class HelpWindow(ctk.CTkToplevel):
         self._check_ai()
 
         # ---- Voice model
-        self._h(f, "2. Hands-free voice model", "A free offline speech model (~40 MB) for \"Hey Nova\". "
+        self._h(f, "3. Hands-free voice model", "A free offline speech model (~40 MB) so you can just say \"Nova, ...\". "
                 "Downloaded from alphacephei.com (the Vosk project) and safety-checked before installing.")
         self.voice_label = ctk.CTkLabel(f, text="", anchor="w", font=(FONT, 12, "bold"))
         self.voice_label.pack(fill="x", padx=10)
@@ -214,14 +216,58 @@ class HelpWindow(ctk.CTkToplevel):
         self._refresh_voice()
 
         # ---- Accounts & folders
-        self._h(f, "3. Your accounts, apps and folders", "Click Settings in the sidebar (opens config.json), edit, "
+        self._h(f, "4. More apps, sites and folders", "Click Settings in the sidebar (opens config.json), edit, "
                 "save, then click Reload and Approve. Details are in the README.")
-        for s in ["Accounts: in each Chrome profile visit chrome://version and copy the last folder of 'Profile Path' "
-                  "(e.g. 'Default', 'Profile 1') into accounts → chrome_profile.",
-                  "Apps: add the full path of the .exe (right-click a shortcut → Open file location).",
+        for s in ["Apps: add the full path of the .exe (right-click a shortcut → Open file location).",
                   "Extra folders for file tasks: add them under files → extra_folders."]:
             ctk.CTkLabel(f, text="•  " + s, anchor="w", justify="left", wraplength=720, text_color=TEXT,
                          font=(FONT, 12)).pack(fill="x", padx=20, pady=1)
+
+    def _accounts_section(self, f):
+        self._h(f, "1. Your accounts", "Pick which Chrome profile is which account. Websites like YouTube or "
+                "Classroom open in the account set for them, and searches use your personal account.")
+        accounts = list(self.app.brain.raw_cfg.get("accounts", {}))
+        profiles = chrome_profiles.list_profiles()
+        if not profiles:
+            ctk.CTkLabel(f, text="⚪  I couldn't read Chrome's profile list (is Chrome installed?). You can still set "
+                         "them in Settings: in each profile open chrome://version and copy the last folder of "
+                         "'Profile Path'.", text_color=WARN, anchor="w", justify="left", wraplength=720,
+                         font=(FONT, 12)).pack(fill="x", padx=10)
+            return
+        labels = {p.label: p.folder for p in profiles}
+        by_folder = {p.folder.lower(): p.label for p in profiles}
+        self._acct_vars = {}
+        for acct in accounts:
+            row = ctk.CTkFrame(f, fg_color="transparent")
+            row.pack(fill="x", padx=20, pady=3)
+            ctk.CTkLabel(row, text=acct.capitalize(), width=90, anchor="w", text_color=TEXT,
+                         font=(FONT, 13, "bold")).pack(side="left")
+            current = self.app.brain.raw_cfg["accounts"][acct].get("chrome_profile", "")
+            var = ctk.StringVar(value=by_folder.get(current.lower(), f"⚠ '{current}' not found - pick one"))
+            ctk.CTkOptionMenu(row, variable=var, values=list(labels), width=480, fg_color=CARD,
+                              button_color=ACCENT, button_hover_color=ACCENT_HOVER).pack(side="left")
+            self._acct_vars[acct] = var
+        self._acct_labels = labels
+        self.acct_status = ctk.CTkLabel(f, text="", anchor="w", font=(FONT, 12))
+        ctk.CTkButton(f, text="Save accounts", width=140, fg_color=ACCENT, hover_color=ACCENT_HOVER,
+                      command=self._save_accounts).pack(anchor="w", padx=20, pady=(6, 2))
+        self.acct_status.pack(fill="x", padx=20)
+
+    def _save_accounts(self):
+        mapping = {}
+        for acct, var in self._acct_vars.items():
+            folder = self._acct_labels.get(var.get())
+            if not folder:
+                return self.acct_status.configure(text=f"⚠  Pick a profile for {acct}.", text_color=WARN)
+            mapping[acct] = folder
+        if self.app.busy:
+            return self.acct_status.configure(text="⚠  Wait until I finish the current task.", text_color=WARN)
+        try:
+            msg = self.app.brain.set_account_profiles(mapping)
+        except ValueError as e:
+            return self.acct_status.configure(text="⚠  " + str(e), text_color=WARN)
+        self.acct_status.configure(text="✅  " + msg, text_color=OK)
+        self.app.after_settings_change("Accounts updated. " + msg)
 
     # ------------------------------------------------------------ setup actions
     def _check_ai(self):

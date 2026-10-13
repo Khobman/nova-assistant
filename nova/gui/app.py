@@ -113,10 +113,15 @@ class NovaApp(ctk.CTk):
             self.after(800, lambda: (self.hands_free_on.set(True), self.toggle_hands_free()))
 
     def _startup(self, warnings):
-        self.show_reply(f"Hi, I'm {self.name}. Type, tap the mic, or turn on hands-free and say \"Hey {self.name}\". "
+        self.show_reply(f"Hi, I'm {self.name}. Type, tap the mic, or turn on hands-free and say \"{self.name}\" before a command. "
                         "Press F1 or say 'help' to see everything I can do.", "reply", [])
         for w in warnings:
             self._bubble("⚠  Settings: " + w, mine=False, color=WARN_BG)
+        bad = self.brain.account_problems()
+        if bad:
+            self._bubble(f"⚠  Your {' and '.join(bad)} account isn't linked to a real Chrome profile yet, so links "
+                         "could open in the wrong account. Fix it in Help → Setup → 1. Your accounts.",
+                         mine=False, color=WARN_BG)
         if self.brain.pending_changes:
             ReviewDialog(self)
 
@@ -145,7 +150,7 @@ class NovaApp(ctk.CTk):
 
         bottom = ctk.CTkFrame(side, fg_color="transparent")
         bottom.pack(side="bottom", fill="x", padx=16, pady=12)
-        ctk.CTkSwitch(bottom, text="Hands-free (\"Hey Nova\")", variable=self.hands_free_on, progress_color=ACCENT,
+        ctk.CTkSwitch(bottom, text="Hands-free (say \"Nova\")", variable=self.hands_free_on, progress_color=ACCENT,
                       text_color=TEXT, command=self.toggle_hands_free).pack(anchor="w", pady=3)
         ctk.CTkSwitch(bottom, text="Speak replies", variable=self.voice_on, progress_color=ACCENT,
                       text_color=TEXT).pack(anchor="w", pady=3)
@@ -392,7 +397,7 @@ class NovaApp(ctk.CTk):
                 is_busy=lambda: self.busy,
                 engine=self.brain.cfg["voice"].get("command_engine", "vosk"))
             self.handsfree.start()
-            self.show_reply(f"Hands-free is on. Say \"Hey {self.name}\" followed by what you need.", "info", [])
+            self.show_reply(f"Hands-free is on. Say \"{self.name}\" followed by what you need, e.g. \"{self.name}, open YouTube\".", "info", [])
         else:
             if self.handsfree:
                 self.handsfree.stop()
@@ -420,7 +425,7 @@ class NovaApp(ctk.CTk):
             self.status.configure(text="Actions blocked")
         elif self.handsfree:
             self.orb.set_state("idle")
-            self.status.configure(text=f"Say \"Hey {self.name}\"…")
+            self.status.configure(text=f"Say \"{self.name}…\"")
         else:
             self.orb.set_state("idle")
             self.status.configure(text="Ready")

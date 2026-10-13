@@ -34,7 +34,7 @@ def _find_account(text: str, cfg: dict) -> tuple[str | None, str]:
         for w in words:
             # The account word must be followed by "account"/"profile" or end the sentence,
             # so "on my school account" never matches the alias "my".
-            pat = rf"\s*\b(on|with|using|in|for)\s+(my\s+|the\s+)?{re.escape(w)}(\s+(account|profile|acc)\b|$)"
+            pat = rf"\s*\b(on|with|using|in|for)\s+(my\s+|the\s+)?{re.escape(w)}(\s+(account|accounts|profile|acc|count|counts)\b|$)"
             m = re.search(pat, text)
             if m:
                 return key, (text[:m.start()] + text[m.end():]).strip()

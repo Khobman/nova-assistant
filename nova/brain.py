@@ -7,6 +7,7 @@ The window talks to Nova through a Channel (say / progress / confirm / ask),
 so the same brain works with the GUI, hands-free voice, or tests.
 """
 from __future__ import annotations
+import copy
 import datetime
 import os
 import re
@@ -21,6 +22,7 @@ from .config import DEFAULT_CONFIG, base_dir, config_path, data_dir, save_config
 from .parser import MAX_INPUT, Intent, parse
 from .security import (CONFIRM_ANY, CONFIRM_BUTTON, CONFIRM_NO_VOICE, AuditLog, FileScope, SafeFetcher,
                        SecurityGuard, Tier, TrustStore, is_elevated, known_folders, policy)
+from .security import validators
 from .security.files import validate_extra_folder
 from .tools import Context, Source, ToolResult, UndoJournal, default_toolbox
 from .tools.base import ToolError
@@ -131,6 +133,33 @@ class Assistant:
         self.trust.approve(self.raw_cfg)
         self.load(self.raw_cfg)
         return "Changes approved and active."
+
+    def account_problems(self) -> list[str]:
+        """Accounts pointing at a Chrome profile that doesn't exist on this PC."""
+        from .chrome_profiles import profile_exists
+        return [a for a, v in self.cfg.get("accounts", {}).items()
+                if profile_exists(v.get("chrome_profile", "")) is False]
+
+    def set_account_profiles(self, mapping: dict[str, str]) -> str:
+        """Called by the account picker (Help -> Setup). You chose these inside Nova, so they're approved.
+
+        Refuses while other settings changes are waiting for review, so this can never be used
+        to approve something you haven't seen.
+        """
+        if self.pending_changes:
+            raise ValueError("Please review the waiting settings changes first (click Reload).")
+        new = copy.deepcopy(self.raw_cfg)
+        for account, folder in mapping.items():
+            if account not in new.get("accounts", {}):
+                raise ValueError(f"Unknown account '{account}'.")
+            if not validators.validate_profile_name(folder):
+                raise ValueError(f"'{folder}' isn't a valid Chrome profile name.")
+            new["accounts"][account]["chrome_profile"] = folder
+        save_config(new, self.cfg_path)
+        self.audit.write("accounts_set", accounts=dict(mapping))
+        self.trust.approve(new)
+        self.load(new)
+        return "Saved. " + ", ".join(f"{a.capitalize()} → {f}" for a, f in mapping.items()) + "."
 
     def reject_changes(self) -> str:
         self.audit.write("config_rejected", changes=[c.describe() for c in self.pending_changes])

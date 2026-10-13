@@ -12,6 +12,12 @@ from nova.agent.llm import LLMReply, ToolCall  # noqa: E402
 from nova.brain import ConfirmAnswer  # noqa: E402
 
 
+@pytest.fixture(autouse=True)
+def no_real_chrome(monkeypatch, tmp_path):
+    """Tests must never read the real Chrome profiles on the PC running them."""
+    monkeypatch.setenv("LOCALAPPDATA", str(tmp_path / "localappdata"))
+
+
 @pytest.fixture
 def cfg():
     return copy.deepcopy(DEFAULT_CONFIG)

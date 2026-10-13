@@ -18,7 +18,7 @@ Press **F1** (or click **Help**) in the app for the full guide of what it can do
 | Find & unzip files | "find my history essay", "extract the zip I just downloaded" | No |
 | Multi-step file tasks | "find the zip I downloaded, extract it and put the files in Documents/School" | Yes |
 | Move, copy, rename, delete (Recycle Bin), undo | "move my screenshots to Pictures", "undo that" | Free-form: yes |
-| Hands-free | "Hey Nova, open Spotify" | No (needs the free voice model) |
+| Hands-free | "Nova, open Spotify" | No (needs the free voice model) |
 
 ## Build the .exe (Windows)
 
@@ -48,7 +48,7 @@ Nova only talks to the AI on your own PC (127.0.0.1) — nothing is sent to a pa
 ## Hands-free voice
 
 **Help → Setup → Download voice model** (free, ~40 MB, offline), then flip **Hands-free** in the sidebar.
-Say **"Hey Nova, …"**. When Nova asks you something, just answer. Say **"Nova stop"** to cancel.
+Say **"Nova, …"** ("Hey Nova" works too). When Nova asks you something, just answer. Say **"Nova stop"** to cancel.
 Listening happens on your PC; nothing is recorded.
 
 ## Where your stuff lives
@@ -71,7 +71,8 @@ Edit via **Settings**, save, click **Reload**, then **Approve** in the review di
 "files": { "extra_folders": ["D:/School"] }
 ```
 
-Chrome profile names: open `chrome://version` in each profile, copy the last folder of **Profile Path**.
+**Easiest:** Help → Setup → **1. Your accounts** lists your Chrome profiles (with their emails) — pick School and Personal and click Save.
+Searches and links without a named account open in `browser.default_account` (personal by default).
 **Why approve?** Nova ignores settings changes it didn't see you make, so a sneaky program can't add a fake app,
 point the AI somewhere else, or loosen a safety limit. If you didn't make the changes: **Reject & undo**, then run a virus scan.
 

@@ -32,10 +32,19 @@ def _browser(cfg: dict) -> str | None:
 def open_url(url: str, cfg: dict, account: str | None) -> str:
     if not validators.validate_url(url, set(), cfg["safety"].get("blocked_domains", [])).allowed:
         raise ActionError("the link failed a final safety check")
+    account = account or cfg["browser"].get("default_account")     # e.g. searches -> your personal account
+    if account not in cfg["accounts"]:
+        account = None
     profile = cfg["accounts"].get(account, {}).get("chrome_profile") if account else None
     if profile is not None and not validators.validate_profile_name(profile):
         raise ActionError("the Chrome profile name is invalid")
     browser = _browser(cfg)
+    if browser and profile:
+        from .chrome_profiles import profile_exists
+        if profile_exists(profile) is False:
+            # Chrome would silently create a new, empty profile - which looks like "the wrong account".
+            raise ActionError(f"your {account} account is set to Chrome profile '{profile}', which doesn't exist "
+                              "on this PC. Pick the right one in Help → Setup → Your accounts")
     if browser:
         args = [browser] + ([f"--profile-directory={profile}"] if profile else []) + ["--", url]
         subprocess.Popen(args, close_fds=True)
