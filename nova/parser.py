@@ -71,12 +71,31 @@ def _parse(text: str, cfg: dict) -> Intent:
     # Small talk / built-ins
     if t in ("hi", "hello", "hey", "yo", "sup"):
         return Intent("chat", "greeting")
-    if t in ("help", "what can you do", "commands"):
+    if t in ("help", "what can you do", "commands", "show help", "open help", "help guide", "what are your capabilities"):
         return Intent("chat", "help")
+    if t in ("new conversation", "start over", "forget that", "reset", "new chat", "clear"):
+        return Intent("chat", "reset")
     if re.fullmatch(r"(what('s| is) the |what )?time( is it)?( now)?", t):
         return Intent("chat", "time")
     if re.fullmatch(r"(what('s| is) )?(today'?s |the )?date( today)?", t):
         return Intent("chat", "date")
+
+    if re.fullmatch(r"undo( that| it| the last (change|thing))?|put (it|that|them) back", t):
+        return Intent("undo")
+    # Quick file commands (work even without the AI brain)
+    if re.fullmatch(r"(?:unzip|extract)(?: the| my)?(?: latest| newest| last| most recent)?(?: zip)?(?: file)?"
+                    r"(?: (?:that )?i(?: just)? downloaded| from downloads| in downloads)?", t):
+        return Intent("extract_latest_zip")
+    m = re.fullmatch(r"(?:open|show)(?: me)?(?: my| the)? (downloads|documents|desktop|pictures|music|videos)(?: folder)?", t)
+    if m:
+        return Intent("open_folder", m.group(1))
+    m = re.fullmatch(r"(?:find|where is|where's|locate)(?: the| my)? (.+?)(?: file)?", t)
+    if m and len(m.group(1)) <= 80 and not re.search(r"\b(and|then)\b", m.group(1)) and FILE_WORDS.search(t):
+        return Intent("find_files", m.group(1))   # multi-step requests ("find X and move it") go to the AI
+
+    m = re.fullmatch(r"(?:switch|go back|change|flip) to (?:the )?(.+?)(?: window| app)?", t)
+    if m:
+        return Intent("switch", m.group(1).strip())
 
     account, t = _find_account(t, cfg)
 
@@ -87,7 +106,8 @@ def _parse(text: str, cfg: dict) -> Intent:
         return Intent("youtube_search", m.group(1).strip(), account)
 
     # Google search: "search for X", "google X", "look up X", "search X on google"
-    m = re.fullmatch(r"(?:search|look up|google|find)\s+(?:for\s+|up\s+)?(.+?)(?:\s+on\s+google)?", t)
+    # ("find ..." is NOT here - that usually means files, which the AI handles.)
+    m = re.fullmatch(r"(?:search|look up|google)\s+(?:for\s+|up\s+)?(.+?)(?:\s+on\s+google)?", t)
     if m and m.group(1) not in cfg["sites"]:
         return Intent("search", m.group(1).strip(), account)
 
@@ -109,4 +129,13 @@ def _parse(text: str, cfg: dict) -> Intent:
             return Intent("open_url", url, account)
         return Intent("unknown", name, account, {"reason": "not_in_list"})
 
+    if QUESTION_RE.match(t):
+        return Intent("question", text.strip()[:MAX_INPUT])
     return Intent("unknown", t, account)
+
+
+FILE_WORDS = re.compile(r"\b(my|zip|pdf|files?|docs?|documents?|essays?|reports?|photos?|pictures?|images?|"
+                        r"screenshots?|videos?|songs?|music|downloads?|downloaded|folders?|slides?|spreadsheets?)\b"
+                        r"|\.\w{2,4}\b")
+QUESTION_RE = re.compile(r"^(find me|find out|what|what's|whats|who|who's|why|how|when|where|which|is|are|was|were|does|do|did|"
+                         r"should|explain|define|research|summari[sz]e|tell me about|teach me|compare)\b")

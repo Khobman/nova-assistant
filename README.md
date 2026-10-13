@@ -1,111 +1,118 @@
-# Nova — Personal Desktop Assistant (v0.2)
+# Nova — Personal Desktop Assistant (v0.3)
 
-A local Windows assistant with a dark, modern GUI and a voice. Type or speak commands like:
+A local Windows assistant you can type to or talk to hands-free. It opens apps
+and sites, researches questions with sources, manages your files, and carries
+out multi-step tasks — telling you what it's doing and asking before anything
+risky. **Everything is free**: the AI brain runs on your own PC.
 
-- `open youtube on my personal account`
-- `open google classroom on my school account`
-- `open spotify`
-- `search for how to solve quadratic equations`
-- `play lofi beats on youtube`
-- `go to wikipedia.org` (asks you first, since it's not in the saved list)
-- `help`, `what time is it`
+Press **F1** (or click **Help**) in the app for the full guide of what it can do.
+
+## What it can do
+
+| | Examples | Needs the AI brain? |
+|---|---|---|
+| Open apps & switch windows | "open spotify", "switch to chrome" | No |
+| Open sites in the right account | "open google classroom on my school account" | No |
+| Search | "search for pizza near me", "play lofi on youtube" | No |
+| Research with sources | "what causes the northern lights?" | Summary needs AI (without it you get top results + links) |
+| Find & unzip files | "find my history essay", "extract the zip I just downloaded" | No |
+| Multi-step file tasks | "find the zip I downloaded, extract it and put the files in Documents/School" | Yes |
+| Move, copy, rename, delete (Recycle Bin), undo | "move my screenshots to Pictures", "undo that" | Free-form: yes |
+| Hands-free | "Hey Nova, open Spotify" | No (needs the free voice model) |
 
 ## Build the .exe (Windows)
 
 1. Install **Python 3.10+** from python.org (tick **"Add python.exe to PATH"**).
-2. Double-click **`build.bat`**. It installs packages, runs the security tests, then builds.
+2. Double-click **`build.bat`**. It installs packages, runs all the security tests, then builds.
 3. Your app is at **`dist\Nova.exe`**.
 
-Other scripts: `run_dev.bat` runs Nova from source (quick testing), `run_tests.bat` runs the tests.
+`run_dev.bat` runs Nova from source (quick testing); `run_tests.bat` runs the tests.
+Don't run Nova "as administrator" — it locks itself for safety if you do.
 
-> If **PyAudio** fails to install, remove it from `requirements.txt`. Nova still works by typing; only the mic needs it.
-> Don't run Nova "as administrator" — it locks itself for safety if you do.
+## Set up the free AI brain (one time, optional but recommended)
+
+1. Install **Ollama** from [ollama.com](https://ollama.com) (free, no account).
+2. Open Command Prompt and run: `ollama pull qwen2.5:7b` (about 4.7 GB, one time).
+3. In Nova: **Help → Setup → Check again**. The sidebar shows "AI brain ✓".
+
+Pick the model for your PC's memory (set `"model"` under `"ai"` in Settings, then approve):
+
+| Model | Your PC | |
+|---|---|---|
+| `qwen2.5:3b` | 8 GB RAM | fastest |
+| `qwen2.5:7b` | 16 GB RAM | default |
+| `qwen2.5:14b` | 32 GB RAM or gaming GPU | smartest |
+
+Nova only talks to the AI on your own PC (127.0.0.1) — nothing is sent to a paid service.
+
+## Hands-free voice
+
+**Help → Setup → Download voice model** (free, ~40 MB, offline), then flip **Hands-free** in the sidebar.
+Say **"Hey Nova, …"**. When Nova asks you something, just answer. Say **"Nova stop"** to cancel.
+Listening happens on your PC; nothing is recorded.
 
 ## Where your stuff lives
 
-Your settings, approvals and logs are in **`%APPDATA%\Nova`** (paste that into File Explorer's address bar):
+`%APPDATA%\Nova` (paste into File Explorer's address bar):
+`config.json` (settings — **Settings** button), `trust.json` (what you approved), `undo.json`,
+`logs\activity.log` (**Log** button checks it hasn't been tampered with), `models\` (voice model).
 
-- `config.json` — apps, sites, accounts, settings (the **Settings** button opens it)
-- `trust.json` — what you've approved (don't edit by hand)
-- `logs\activity.log` — everything Nova did or refused (the **Log** button checks it hasn't been tampered with, then opens it)
+## Accounts, apps, folders
 
-## Set up your two accounts (one-time)
-
-Nova keeps personal and school Google accounts apart using **separate Chrome profiles**.
-
-1. In each Chrome profile, go to `chrome://version` and look at **Profile Path**. The last folder is the profile name, e.g. `Default` or `Profile 1`.
-2. Click **Settings** in Nova, put those names in, save:
+Edit via **Settings**, save, click **Reload**, then **Approve** in the review dialog.
 
 ```json
 "accounts": {
   "personal": {"chrome_profile": "Default",   "aliases": ["personal", "my", "home", "main"]},
   "school":   {"chrome_profile": "Profile 1", "aliases": ["school", "student", "class", "edu"]}
-}
-```
-
-3. Click **Reload**. Nova shows a **review dialog** listing what changed — click **Approve** (see "Why approve?" below).
-
-## Adding apps and sites
-
-Add them in `config.json`, then **Reload** and **Approve**. Use the app's full path (right-click its shortcut → *Open file location*):
-
-```json
-"apps": {
-  "minecraft": {"launch": "C:/Program Files (x86)/Minecraft Launcher/MinecraftLauncher.exe", "aliases": ["mc"]}
 },
-"sites": {
-  "khan academy": {"url": "https://www.khanacademy.org", "default_account": "school", "aliases": ["khan"]}
-}
+"apps":  { "minecraft": {"launch": "C:/Program Files (x86)/Minecraft Launcher/MinecraftLauncher.exe", "aliases": ["mc"]} },
+"sites": { "khan academy": {"url": "https://www.khanacademy.org", "default_account": "school", "aliases": ["khan"]} },
+"files": { "extra_folders": ["D:/School"] }
 ```
 
-**Why approve?** Anything could edit a text file on your PC. Nova ignores new or changed entries until *you* approve them inside Nova — so a sneaky program can't add a fake "app" or switch safety off. If you see the review dialog and *didn't* make the changes, click **Reject & undo** and run a virus scan.
+Chrome profile names: open `chrome://version` in each profile, copy the last folder of **Profile Path**.
+**Why approve?** Nova ignores settings changes it didn't see you make, so a sneaky program can't add a fake app,
+point the AI somewhere else, or loosen a safety limit. If you didn't make the changes: **Reject & undo**, then run a virus scan.
 
 ## Safety at a glance
 
-Full details and the threat model are in **[SECURITY.md](SECURITY.md)**. In short:
+Full design and threat model: **[SECURITY.md](SECURITY.md)**.
 
-- Only opens apps/sites you approved; never runs CMD/PowerShell or 90 other system tools; can't touch your files.
-- Blocks dangerous links (non-https, download links, IP addresses, disguised links) and **warns about lookalikes** like `youtub3.com`.
-- Unknown sites need your yes — and if you asked **by voice**, you must click or type yes (so a video can't approve it).
-- Warns you if an app's program file changes.
-- Rate limits, and **auto-pauses** if it blocks several risky requests in a row.
-- **Pause** button / **Esc** = instant kill switch.
-- Locks itself if run as Administrator. Only one copy runs at a time.
-- Tamper-evident activity log.
+- Every action has a risk level: **just does it** (logged, undoable) → **asks first** → **needs your click** (delete/replace) → **never**.
+- Never runs programs or commands, installs software, sends messages, buys things, types passwords, or changes system settings.
+- Files: only your personal folders; deletes and replaced files go to the **Recycle Bin**; **"undo that"** reverses the last change.
+- Web pages can't boss the AI around: after reading the web, file changes need your typed or clicked OK.
+- Blocks dangerous/lookalike links, malicious ZIPs (zip slip, zip bombs), and links to your local network.
+- **Stop** / **Esc** / "Nova stop" cancels a task; **Pause** blocks everything; auto-pauses after repeated risky requests.
+- Settings tamper protection, admin lock, single instance, tamper-evident activity log.
 
 ## Project layout
 
 ```
-main.py                  entry point
-nova/gui.py              window, chat, orb, review dialog
-nova/brain.py            request -> security check -> action -> reply
-nova/parser.py           understands commands (rule-based for now)
-nova/actions.py          opens apps/sites (no shell, re-checks everything)
-nova/voice.py            text-to-speech and microphone
-nova/config.py           settings: defaults, validation, limits
-nova/security/
-    policy.py            capabilities + risk tiers (register new features here)
-    guard.py             the single gate every action passes through
-    validators.py        link / app / browser / search checks
-    integrity.py         settings tamper protection + program fingerprints
-    monitor.py           rate limits, repeat guard, auto-pause
-    audit.py             tamper-evident log
-    environment.py       admin check, single instance
-tests/                   132 tests - run before every commit
+main.py                    entry point
+nova/brain.py              every request -> execute_tool() (the one action path)
+nova/parser.py             quick commands that work without AI
+nova/agent/llm.py          free local AI (Ollama), local-only
+nova/agent/agent.py        multi-step task loop + system prompt
+nova/tools/                every ability: apps.py, web.py, files.py, talk.py
+nova/security/             policy (tiers), guard, validators, files (sandbox+zip),
+                           net (safe web), integrity, monitor, audit, environment
+nova/voice/                speaking, push-to-talk, hands-free wake word, model download
+nova/gui/                  main window, Help guide, dialogs, widgets
+tests/                     233 tests incl. prompt-injection attacks - run before every commit
 ```
 
 ## Version history
 
-This folder is a git repository. Each version is a commit, and releases are tagged (`v0.1`, `v0.2`).
-Open the folder in **GitHub Desktop** → **History** tab to see every version and what changed.
+Every version is saved at **github.com/Khobman/nova-assistant/commits/main**.
 
 ## Roadmap
 
-1. **Smarter understanding** — local LLM (Ollama) that only *suggests* intents; the security gate still decides.
-2. **In-app settings screen** with approve-on-save (no more editing JSON).
-3. **Wake word** ("Hey Nova") and **offline speech** (Vosk/Whisper), nicer voices (Piper).
-4. **Routines** — "school mode" opens Classroom + Docs + a focus playlist.
-5. **Auto-discover apps** from the Start Menu (each still needs approval).
-6. **System tray + global hotkey**.
-7. **Window/media control** — volume, play/pause, minimise (new capabilities with tiers).
-8. **Installer** (Inno Setup) and **code signing** so Windows trusts the .exe.
+1. **Browser control** (click, fill forms) with *sending* and *buying* as click-only actions.
+2. **In-app settings screen** with approve-on-save (no more JSON).
+3. **Routines** — "school mode" opens Classroom + Docs + a focus playlist.
+4. **Reminders, timers, calendar.**
+5. **System tray + global hotkey**; volume/media keys.
+6. **Better voices** (Piper), custom wake word.
+7. **Installer** and **code signing** so Windows trusts the .exe.

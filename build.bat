@@ -15,6 +15,9 @@ pyinstaller --noconfirm --onefile --windowed --name Nova ^
   --icon assets\nova.ico ^
   --add-data "assets;assets" ^
   --collect-all customtkinter ^
+  --collect-all vosk ^
+  --collect-all _sounddevice_data ^
+  --collect-all ddgs --collect-all primp --collect-all lxml ^
   --hidden-import pyttsx3.drivers --hidden-import pyttsx3.drivers.sapi5 ^
   main.py || goto :err
 echo.

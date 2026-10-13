@@ -1,6 +1,11 @@
 # Version ranges are capped so a surprise major release can't change behaviour.
 customtkinter>=5.2,<6
 pyttsx3>=2.90,<3
-SpeechRecognition>=3.10,<4
-PyAudio>=0.2.14,<0.3
+httpx>=0.27,<1            # web reading + talking to the local AI (Ollama)
+beautifulsoup4>=4.12,<5   # turns web pages into plain text
+send2trash>=1.8,<2        # deletes go to the Recycle Bin, never permanent
+ddgs>=9,<10               # free DuckDuckGo search (no key); falls back to Wikipedia
+vosk>=0.3.45,<0.4         # free offline speech recognition ("Hey Nova")
+sounddevice>=0.4.6,<0.6   # microphone access for hands-free (bundles its own audio library on Windows)
+SpeechRecognition>=3.10,<4  # optional "google" command engine
 pyinstaller>=6.0,<7

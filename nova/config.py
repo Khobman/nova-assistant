@@ -26,6 +26,18 @@ DEFAULT_CONFIG = {
         "rate": 185,
         "voice_index": 1,
         "listen_timeout": 6,
+        "hands_free": False,            # listen for "Hey Nova" all the time (offline)
+        "command_engine": "vosk",       # vosk = offline & private, google = more accurate (online)
+    },
+    # The free local AI brain (Ollama). Nothing is sent to any paid service.
+    "ai": {
+        "enabled": True,
+        "ollama_url": "http://127.0.0.1:11434",   # must stay on this PC
+        "model": "qwen2.5:7b",
+    },
+    # Folders Nova may manage files in, besides Downloads/Documents/Desktop/Pictures/Music/Videos.
+    "files": {
+        "extra_folders": [],
     },
     "browser": {
         "chrome_path": "C:/Program Files/Google/Chrome/Application/chrome.exe",
@@ -61,6 +73,7 @@ DEFAULT_CONFIG = {
         "max_actions_per_minute": 12,          # hard limit: 30
         "blocked_domains": [],
         "log_command_text": True,              # False = log hides what you typed/said
+        "max_steps_per_task": 15,              # hard limit: 25
     },
 }
 
@@ -70,6 +83,14 @@ LIMITS = {
     ("voice", "voice_index"): (0, 20),
     ("voice", "listen_timeout"): (2, 15),
     ("safety", "max_actions_per_minute"): (1, 30),
+    ("safety", "max_steps_per_task"): (3, 25),
+}
+
+# Text settings: allowed values or a pattern they must match.
+TEXT_RULES = {
+    ("voice", "command_engine"): {"vosk", "google"},
+    ("ai", "ollama_url"): re.compile(r"^http://(127\.0\.0\.1|localhost|\[::1\]):\d{2,5}$"),
+    ("ai", "model"): re.compile(r"^[a-z0-9][a-z0-9._:/-]{0,63}$"),
 }
 
 
@@ -119,7 +140,7 @@ def sanitize(raw: dict) -> tuple[dict, list[str]]:
     if isinstance(name, str) and 0 < len(name.strip()) <= 24 and name.strip().isprintable():
         cfg["assistant_name"] = name.strip()
 
-    for section in ("voice", "safety"):
+    for section in ("voice", "safety", "ai", "files"):
         src = raw.get(section, {})
         if not isinstance(src, dict):
             warn.append(f"'{section}' settings were invalid; using defaults.")
@@ -143,9 +164,18 @@ def sanitize(raw: dict) -> tuple[dict, list[str]]:
                     warn.append(f"{section}.{key} must be a whole number.")
             elif isinstance(default, list):
                 if isinstance(val, list) and all(isinstance(x, str) for x in val):
-                    cfg[section][key] = [x.strip().lower() for x in val if x.strip()][:500]
+                    items = [x.strip() for x in val if x.strip()][:500]
+                    cfg[section][key] = [x.lower() for x in items] if key == "blocked_domains" else items
                 else:
                     warn.append(f"{section}.{key} must be a list of text.")
+            elif isinstance(default, str):
+                rule = TEXT_RULES.get((section, key))
+                ok = isinstance(val, str) and (
+                    rule is None or (val in rule if isinstance(rule, set) else bool(rule.fullmatch(val))))
+                if ok:
+                    cfg[section][key] = val
+                else:
+                    warn.append(f"{section}.{key} has an invalid value; using {default!r}.")
     cfg["safety"]["confirm_unknown_sites"] = True  # not optional
 
     b = raw.get("browser", {})

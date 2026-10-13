@@ -8,6 +8,8 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 from nova.config import DEFAULT_CONFIG  # noqa: E402
 from nova import actions  # noqa: E402
+from nova.agent.llm import LLMReply, ToolCall  # noqa: E402
+from nova.brain import ConfirmAnswer  # noqa: E402
 
 
 @pytest.fixture
@@ -22,6 +24,23 @@ def opened(monkeypatch):
     monkeypatch.setattr(actions, "open_url", lambda url, c, acct: calls.append((url, acct)) or "ok")
     monkeypatch.setattr(actions, "open_app", lambda name, c: calls.append(("app", name)) or "ok")
     return calls
+
+
+@pytest.fixture(autouse=True)
+def fake_recycle(monkeypatch):
+    """Send to a fake recycle bin (a list) instead of the real one."""
+    import shutil
+    from nova.tools import files
+    binned = []
+
+    def recycle(p):
+        binned.append(p)
+        if os.path.isdir(p):
+            shutil.rmtree(p)
+        else:
+            os.remove(p)
+    monkeypatch.setattr(files, "recycle", recycle)
+    return binned
 
 
 class Clock:
@@ -40,10 +59,109 @@ def clock():
     return Clock()
 
 
+class FakeChannel:
+    def __init__(self, answers=(), asks=()):
+        self.messages, self.progress_msgs, self.confirms, self.questions = [], [], [], []
+        self.answers, self.asks = list(answers), list(asks)
+
+    def say(self, text, kind="reply", sources=None):
+        self.messages.append((kind, text, sources or []))
+
+    def progress(self, text, speak=True):
+        self.progress_msgs.append(text)
+
+    def confirm(self, req):
+        self.confirms.append(req)
+        return self.answers.pop(0) if self.answers else ConfirmAnswer(False, "timeout")
+
+    def ask(self, q):
+        self.questions.append(q)
+        return self.asks.pop(0) if self.asks else None
+
+    @property
+    def last(self):
+        return self.messages[-1][1] if self.messages else ""
+
+    @property
+    def text(self):
+        return "\n".join(m[1] for m in self.messages)
+
+
+def yes(via="button"):
+    return ConfirmAnswer(True, via)
+
+
+def no():
+    return ConfirmAnswer(False, "button")
+
+
+class FakeLLM:
+    """Plays back scripted replies; records what it was sent."""
+
+    def __init__(self, script):
+        self.script = list(script)
+        self.calls = []
+
+    def status(self):
+        return True, "fake AI ready"
+
+    def chat(self, messages, tools):
+        self.calls.append([dict(m) for m in messages])
+        if not self.script:
+            return LLMReply(text="Done.")
+        item = self.script.pop(0)
+        if isinstance(item, str):
+            return LLMReply(text=item)
+        if isinstance(item, tuple):
+            item = [item]
+        return LLMReply(tool_calls=[ToolCall(f"c{i}", n, a) for i, (n, a) in enumerate(item)])
+
+
+def call(_tool, **args):
+    return (_tool, args)
+
+
 @pytest.fixture
-def make_assistant(tmp_path, cfg, clock):
+def home(tmp_path):
+    h = tmp_path / "home"
+    for f in ("Downloads", "Documents", "Desktop", "Pictures", "Music", "Videos"):
+        (h / f).mkdir(parents=True)
+    return h
+
+
+@pytest.fixture
+def make_assistant(tmp_path, cfg, clock, home):
     from nova.brain import Assistant
 
-    def _make(c=None, elevated=False):
-        return Assistant(c or cfg, data_path=str(tmp_path), elevated=elevated, clock=clock)
+    class NoFetch:
+        def get(self, *a, **k):
+            from nova.security.net import FetchError
+            raise FetchError("offline in tests")
+
+        def page(self, *a, **k):
+            return self.get()
+
+    def _make(c=None, elevated=False, llm=None, fetcher=None, platform="linux", approve=True):
+        """approve=False leaves the test's config changes un-approved (to test quarantine)."""
+        from nova.security import TrustStore
+        c = c or cfg
+        c["ai"]["enabled"] = False      # tests never talk to a real Ollama; FakeLLM is injected instead
+        folders = {k: str(home / k.capitalize()) for k in
+                   ("downloads", "documents", "desktop", "pictures", "music", "videos")}
+        data = tmp_path / "data"
+        data.mkdir(exist_ok=True)
+        if not os.path.exists(data / "trust.json"):
+            base = copy.deepcopy(DEFAULT_CONFIG)
+            base["ai"]["enabled"] = False
+            TrustStore(str(data), DEFAULT_CONFIG).approve(base)
+        if approve:
+            TrustStore(str(data), DEFAULT_CONFIG).approve(c)
+        return Assistant(c, data_path=str(data), elevated=elevated, clock=clock, llm=llm,
+                         fetcher=fetcher or NoFetch(), platform=platform, folders=folders)
     return _make
+
+
+def run(a, text, answers=(), asks=(), source="text"):
+    ch = FakeChannel(answers, asks)
+    a.run(text, ch, source=source)
+    return ch

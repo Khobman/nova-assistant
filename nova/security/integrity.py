@@ -35,8 +35,9 @@ class Change:
     new: object
 
     def describe(self) -> str:
-        if self.section == "safety":
-            return f"Safety setting '{self.name}': {self.old!r} -> {self.new!r}"
+        if self.section in ("safety", "ai", "files"):
+            label = {"safety": "Safety setting", "ai": "AI setting", "files": "File access"}[self.section]
+            return f"{label} '{self.name}': {self.old!r} -> {self.new!r}"
         if self.old is None:
             return f"New {self.section[:-1] if self.section != 'browser' else 'browser'} '{self.name}': {self.new}"
         if self.new is None:
@@ -50,6 +51,9 @@ def _snapshot(cfg: dict) -> dict:
         "sites": {k: v.get("url") for k, v in cfg.get("sites", {}).items()},
         "accounts": {k: v.get("chrome_profile") for k, v in cfg.get("accounts", {}).items()},
         "browser": {"chrome_path": cfg.get("browser", {}).get("chrome_path")},
+        # Where the AI runs and which folders it may touch are security-relevant too.
+        "ai": {k: cfg.get("ai", {}).get(k) for k in ("enabled", "ollama_url", "model")},
+        "files": {"extra_folders": list(cfg.get("files", {}).get("extra_folders", []))},
         "safety": copy.deepcopy(cfg.get("safety", {})),
     }
 
@@ -62,6 +66,15 @@ class TrustStore:
             # First run: only the defaults that ship inside Nova are trusted.
             self.data = {"version": TRUST_VERSION, "approved": _snapshot(baseline_cfg), "fingerprints": {}}
             self.save()
+        else:
+            # Upgrading from an older Nova: sections it didn't know about start
+            # at the built-in defaults (never at whatever config.json says).
+            baseline, approved = _snapshot(baseline_cfg), self.data["approved"]
+            missing = [k for k in baseline if not isinstance(approved.get(k), dict)]
+            for k in missing:
+                approved[k] = baseline[k]
+            if missing:
+                self.save()
 
     # ---------- persistence ----------
     def _load(self) -> dict | None:
@@ -85,7 +98,7 @@ class TrustStore:
     def pending_changes(self, cfg: dict) -> list[Change]:
         cur, ok = _snapshot(cfg), self.data["approved"]
         changes: list[Change] = []
-        for section in ("apps", "sites", "accounts", "browser"):
+        for section in ("apps", "sites", "accounts", "browser", "ai", "files"):
             a, c = ok.get(section, {}), cur[section]
             for name in sorted(set(a) | set(c)):
                 if name in c and a.get(name) != c[name]:
@@ -108,8 +121,10 @@ class TrustStore:
                     eff[ch.section].pop(ch.name, None)
                 else:
                     eff[ch.section][ch.name][field] = ch.old
-            elif ch.section == "browser":
-                eff["browser"]["chrome_path"] = ok["browser"].get("chrome_path")
+            elif ch.section in ("browser", "ai", "files"):
+                approved = ok.get(ch.section, {})
+                if ch.name in approved:
+                    eff.setdefault(ch.section, {})[ch.name] = copy.deepcopy(approved[ch.name])
         eff["safety"] = copy.deepcopy(ok.get("safety", eff.get("safety", {})))
         return eff, changes
 
