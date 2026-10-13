@@ -147,7 +147,7 @@ def make_assistant(tmp_path, cfg, clock, home):
         def page(self, *a, **k):
             return self.get()
 
-    def _make(c=None, elevated=False, llm=None, fetcher=None, platform="linux", approve=True):
+    def _make(c=None, elevated=False, llm=None, fetcher=None, platform="linux", approve=True, catalog=None):
         """approve=False leaves the test's config changes un-approved (to test quarantine)."""
         from nova.security import TrustStore
         c = c or cfg
@@ -163,7 +163,7 @@ def make_assistant(tmp_path, cfg, clock, home):
         if approve:
             TrustStore(str(data), DEFAULT_CONFIG).approve(c)
         return Assistant(c, data_path=str(data), elevated=elevated, clock=clock, llm=llm,
-                         fetcher=fetcher or NoFetch(), platform=platform, folders=folders)
+                         fetcher=fetcher or NoFetch(), platform=platform, folders=folders, catalog=catalog)
     return _make
 
 

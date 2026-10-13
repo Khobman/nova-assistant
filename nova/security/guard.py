@@ -12,8 +12,10 @@ Confirmation rules:
           task has read web content (so a video, another person, or text on a
           web page can't approve it)
   HIGH    click only
-Extra rule: once a task has read web content, every file change is at least
-MEDIUM (a web page could be trying to trick the AI into moving your files).
+Extra rule: once a task has read web content, every file change - and anything
+typed or submitted into a website or app - is at least MEDIUM (a web page could
+be trying to trick the AI). Read-only steps (looking at a page) aren't rate
+limited, since they can't change anything.
 """
 from __future__ import annotations
 import sys
@@ -68,11 +70,12 @@ class SecurityGuard:
         if not d.allowed or d.tier == Tier.SAFE:
             return d
         tier = max(d.tier, plan.tier or Tier.SAFE)
-        if tainted and plan.changes_files:
+        if tainted and (plan.changes_files or getattr(plan, "changes_world", False)):
             tier = max(tier, Tier.MEDIUM)
-        limit = self.monitor.check(plan.signature or name)
-        if limit:
-            return Decision(False, limit, tier)
+        if not getattr(plan, "read_only", False):
+            limit = self.monitor.check(plan.signature or name)
+            if limit:
+                return Decision(False, limit, tier)
         d = Decision(True, tier=tier, warnings=list(plan.warnings))
         if tier >= Tier.MEDIUM:
             d.needs_confirm = True
@@ -84,5 +87,5 @@ class SecurityGuard:
 
     def record(self, plan, name: str) -> None:
         cap = policy.get(name)
-        if cap and cap.tier != Tier.SAFE:
+        if cap and cap.tier != Tier.SAFE and not getattr(plan, "read_only", False):
             self.monitor.record_action(plan.signature or name)

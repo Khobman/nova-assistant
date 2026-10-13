@@ -63,9 +63,10 @@ class OllamaLLM:
 
     def chat(self, messages: list[dict], tools: list[dict]) -> LLMReply:
         body = {
-            "model": self.model, "messages": messages, "stream": False,
+            "model": self.model, "stream": False,
+            "messages": [{k: v for k, v in m.items() if not k.startswith("_")} for m in messages],
             "tools": [{"type": "function", "function": t} for t in tools],
-            "options": {"temperature": 0.2, "num_ctx": 8192},
+            "options": {"temperature": 0.2, "num_ctx": 16384},
         }
         try:
             r = self.client.post(f"{self.url}/api/chat", json=body)

@@ -1,18 +1,26 @@
 """All of Nova's abilities. To add one: write a Tool subclass and list it here."""
 from .base import ActionPlan, Context, Source, Tool, ToolBox, ToolError, ToolResult
 from .apps import ListWindows, OpenApp, SwitchToApp
+from .browse import (BrowserBack, BrowserClick, BrowserLook, BrowserOpen, BrowserPress, BrowserRead, BrowserScroll,
+                     BrowserType)
+from .desktop import AppClick, AppLook, AppPress, AppType
 from .files import (CopyFiles, CreateFolder, DeleteFiles, ExtractZip, FindFiles, ListFolder, MoveFiles,
                     OpenFile, OpenFolder, RenameItem, UndoJournal, UndoLastChange)
+from .search import MediaControl, OpenSettingsPage, SearchIn
 from .talk import AskUser, TellUser
 from .web import (GoogleSearch, OpenSourceLink, OpenUrl, OpenWebsite, ReadWebpage, WebSearch, YoutubeSearch)
 
-CATEGORY_ORDER = ["Apps & windows", "Websites & search", "Research", "Files", "Talking with you"]
+CATEGORY_ORDER = ["Apps & windows", "Websites & search", "Browse websites", "Use apps", "Research", "Files",
+                  "Talking with you"]
 
 
 def default_toolbox() -> ToolBox:
     return ToolBox([
-        OpenApp(), SwitchToApp(), ListWindows(),
-        OpenWebsite(), OpenUrl(), OpenSourceLink(), GoogleSearch(), YoutubeSearch(),
+        OpenApp(), SwitchToApp(), ListWindows(), MediaControl(), OpenSettingsPage(),
+        OpenWebsite(), OpenUrl(), OpenSourceLink(), GoogleSearch(), YoutubeSearch(), SearchIn(),
+        BrowserOpen(), BrowserLook(), BrowserRead(), BrowserClick(), BrowserType(), BrowserPress(), BrowserScroll(),
+        BrowserBack(),
+        AppLook(), AppClick(), AppType(), AppPress(),
         WebSearch(), ReadWebpage(),
         FindFiles(), ListFolder(), OpenFile(), OpenFolder(), CreateFolder(), ExtractZip(),
         MoveFiles(), CopyFiles(), RenameItem(), DeleteFiles(), UndoLastChange(),

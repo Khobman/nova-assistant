@@ -1,11 +1,16 @@
 # Version ranges are capped so a surprise major release can't change behaviour.
 customtkinter>=5.2,<6
-pyttsx3>=2.90,<3
-httpx>=0.27,<1            # web reading + talking to the local AI (Ollama)
-beautifulsoup4>=4.12,<5   # turns web pages into plain text
-send2trash>=1.8,<2        # deletes go to the Recycle Bin, never permanent
-ddgs>=9,<10               # free DuckDuckGo search (no key); falls back to Wikipedia
-vosk>=0.3.45,<0.4         # free offline speech recognition ("Hey Nova")
-sounddevice>=0.4.6,<0.6   # microphone access for hands-free (bundles its own audio library on Windows)
-SpeechRecognition>=3.10,<4  # optional "google" command engine
+pillow>=10,<13                 # drawing the star
+pyttsx3>=2.90,<3               # Nova's speaking voice (Windows voices, offline)
+httpx>=0.27,<1                 # web reading + talking to the local AI (Ollama)
+beautifulsoup4>=4.12,<5        # turns web pages into plain text
+send2trash>=1.8,<2             # deletes go to the Recycle Bin, never permanent
+ddgs>=9,<10                    # free DuckDuckGo search (no key); falls back to Wikipedia
+numpy>=1.26,<3
+vosk>=0.3.45,<0.4              # tiny offline model that listens for "Nova"
+faster-whisper>=1.1,<2         # Whisper speech recognition, offline
+sounddevice>=0.4.6,<0.6        # microphone access (bundles its own audio library on Windows)
+playwright>=1.48,<2            # Nova's browser: navigating websites (uses your installed Chrome or Edge)
+uiautomation>=2.0.20,<3; sys_platform == "win32"   # seeing and pressing buttons inside apps
+pywin32>=306; sys_platform == "win32"              # reading the Start menu's app list
 pyinstaller>=6.0,<7

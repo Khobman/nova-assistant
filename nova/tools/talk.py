@@ -7,6 +7,7 @@ from .base import ActionPlan, Tool, ToolError, ToolResult
 
 class TellUser(Tool):
     name = "tell_user"
+    observes = True
     tier = Tier.SAFE
     category = "Talking with you"
     title = "Keep you updated"

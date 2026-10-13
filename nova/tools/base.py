@@ -53,6 +53,8 @@ class ActionPlan:
     details: list[str] = field(default_factory=list)
     signature: str = ""                         # for repeat detection
     changes_files: bool = False
+    changes_world: bool = False                 # types/submits something outside the PC (web forms, app text)
+    read_only: bool = False                     # only looks (page/app snapshots) - not rate limited
 
 
 @dataclass
@@ -66,6 +68,10 @@ class Context:
     cancel: threading.Event = field(default_factory=threading.Event)
     sources: list[Source] = field(default_factory=list)
     channel: Any = None
+    catalog: Any = None                         # Start menu apps (AppCatalog)
+    browser: Any = None                         # Nova's browser (BrowserSession)
+    desktop: Any = None                         # app control (DesktopSession)
+    task: Any = None
 
     def add_source(self, title: str, url: str) -> Source:
         for s in self.sources:
@@ -87,6 +93,7 @@ class Tool:
     in_help: bool = True            # listed in the Help guide
     quick: bool = False             # has a simple command that works without the AI brain
     for_agent: bool = True          # offered to the AI (False = only you can trigger it)
+    observes: bool = False          # only looks/reads - doesn't count toward a task's step limit
 
     def prepare(self, args: dict, ctx: Context) -> ActionPlan:
         raise NotImplementedError

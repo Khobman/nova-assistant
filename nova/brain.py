@@ -18,6 +18,7 @@ from dataclasses import dataclass, field
 from typing import Protocol
 
 from . import actions
+from .catalog import AppCatalog
 from .config import DEFAULT_CONFIG, base_dir, config_path, data_dir, save_config
 from .parser import MAX_INPUT, Intent, parse
 from .security import (CONFIRM_ANY, CONFIRM_BUTTON, CONFIRM_NO_VOICE, AuditLog, FileScope, SafeFetcher,
@@ -80,7 +81,7 @@ class Task:
 class Assistant:
     def __init__(self, cfg: dict, data_path: str | None = None, elevated: bool | None = None,
                  clock=time.monotonic, cfg_path: str | None = None, llm=None, fetcher=None,
-                 platform: str = sys.platform, folders: dict[str, str] | None = None):
+                 platform: str = sys.platform, folders: dict[str, str] | None = None, catalog=None):
         self.data_path = data_path or data_dir()
         self.cfg_path = cfg_path or (os.path.join(self.data_path, "config.json") if data_path else config_path())
         self.clock = clock
@@ -90,6 +91,9 @@ class Assistant:
         self.audit = AuditLog(os.path.join(self.data_path, "logs"))
         self.journal = UndoJournal(os.path.join(self.data_path, "undo.json"))
         self.toolbox = default_toolbox()
+        self.catalog = catalog if catalog is not None else AppCatalog()
+        self.browser = None             # Nova's own browser, started on first use
+        self.desktop = None             # app control session
         self._llm_override, self._fetcher_override, self._folders = llm, fetcher, folders
         self.guard: SecurityGuard | None = None
         self.history: list[dict] = []
@@ -178,6 +182,27 @@ class Assistant:
             self.current.cancel.set()
         self.audit.write("paused" if paused else "resumed", reason=reason)
 
+    @property
+    def browser_session(self):
+        """Nova's own browser window (created on first use; the window opens only when a page is opened)."""
+        if self.browser is None:
+            from .browser import BrowserSession
+            self.browser = BrowserSession(os.path.join(self.data_path, "browser"),
+                                          lambda: self.cfg["safety"].get("blocked_domains", []))
+        return self.browser
+
+    @property
+    def desktop_session(self):
+        if self.desktop is None:
+            from .desktop import DesktopSession
+            self.desktop = DesktopSession()
+        return self.desktop
+
+    def shutdown(self) -> None:
+        self.cancel_current()
+        if self.browser is not None:
+            self.browser.close()
+
     def cancel_current(self) -> None:
         if self.current:
             self.current.cancel.set()
@@ -211,7 +236,7 @@ class Assistant:
                 self.current = None
 
     def _run(self, text: str, channel: Channel, task: Task) -> None:
-        intent = parse(text, self.cfg, task.source)
+        intent = parse(text, self.cfg, task.source, self.catalog)
         if intent.kind == "chat":
             return channel.say(self._chat(intent.target), kind="help" if intent.target == "help" else "reply")
 
@@ -251,6 +276,10 @@ class Assistant:
             "youtube_search": ("youtube_search", {"query": t, "account": a}),
             "open_url": ("open_url", {"url": t, "account": a}),
             "switch": ("switch_to_app", {"name": t}),
+            "list_windows": ("list_open_windows", {}),
+            "search_in": ("search_in", {"service": intent.extra.get("service", ""), "query": t, "account": a}),
+            "media": ("media_control", {"action": t, "steps": intent.extra.get("steps", 5)}),
+            "settings": ("open_settings_page", {"page": t}),
             "undo": ("undo_last_change", {}),
             "open_folder": ("open_folder", {"path": t}),
         }.get(k)
@@ -372,7 +401,9 @@ class Assistant:
 
     def _context(self, task: Task, channel: Channel) -> Context:
         ctx = Context(self.cfg, self.scope, self.trust, self.journal, self.fetcher, self.platform,
-                      cancel=task.cancel, channel=channel)
+                      cancel=task.cancel, channel=channel, catalog=self.catalog, task=task)
+        ctx.browser = self.browser_session
+        ctx.desktop = self.desktop_session
         ctx.sources = task.sources      # source numbers stay consistent across a whole task
         return ctx
 
@@ -422,6 +453,8 @@ class Assistant:
         if topic == "reset":
             self.forget()
             return "Okay, fresh start - I've forgotten our last few messages."
+        if topic == "thanks":
+            return "Anytime!"
         if topic == "help":
             return "Opening the Help guide - it lists everything I can do, with examples."
         return "Hi!"

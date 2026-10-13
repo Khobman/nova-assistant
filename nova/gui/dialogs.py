@@ -4,6 +4,7 @@ from tkinter import messagebox
 
 import customtkinter as ctk
 
+from . import theme as T
 from .theme import BG, CARD, CARD_HOVER, DANGER, DANGER_HOVER, FONT, MONO, MUTED, OK, OK_HOVER, PANEL, TEXT, WARN
 
 
@@ -17,7 +18,7 @@ class ReviewDialog(ctk.CTkToplevel):
         self.transient(app)
         self.after(50, self.grab_set)
 
-        ctk.CTkLabel(self, text="⚠  Your settings were changed outside Nova", font=(FONT, 17, "bold"),
+        ctk.CTkLabel(self, text="⚠  Your settings were changed outside Nova", font=(T.FONT, 17, "bold"),
                      text_color=WARN).pack(anchor="w", padx=20, pady=(18, 4))
         ctk.CTkLabel(self, text="These changes are ON HOLD and not being used. Only approve them if you made "
                                 "them yourself. If you didn't, reject them and run a virus scan.",
@@ -26,7 +27,7 @@ class ReviewDialog(ctk.CTkToplevel):
         box.pack(fill="both", expand=True, padx=20, pady=12)
         for ch in app.brain.pending_changes:
             ctk.CTkLabel(box, text="•  " + ch.describe(), wraplength=560, justify="left", anchor="w",
-                         text_color=TEXT, font=(MONO, 12)).pack(fill="x", anchor="w", pady=3)
+                         text_color=TEXT, font=(T.MONO, 12)).pack(fill="x", anchor="w", pady=3)
         row = ctk.CTkFrame(self, fg_color="transparent")
         row.pack(fill="x", padx=20, pady=(0, 18))
         ctk.CTkButton(row, text="Decide later", fg_color=CARD, hover_color=CARD_HOVER,

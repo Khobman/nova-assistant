@@ -3,17 +3,26 @@ from __future__ import annotations
 import os
 
 from .. import actions, winctl
+from ..catalog import BLOCKED_NAME_WORDS, check_app
+from ..catalog import launch as catalog_launch
+from ..understand import best, suggestions
 from ..security import validators
 from ..security.policy import Tier
 from .base import ActionPlan, Context, Tool, ToolError, ToolResult
 
 
-def find_app(name: str, cfg: dict) -> str | None:
+def app_candidates(cfg: dict, catalog=None) -> list[tuple[str, str, list[str]]]:
+    """Your saved apps first, then everything in the Start menu."""
+    out = [(k, "app", [k, *v.get("aliases", [])]) for k, v in cfg["apps"].items()]
+    if catalog is not None:
+        out += [(a.name, "start", [a.name]) for a in catalog.apps()]
+    return out
+
+
+def find_app(name: str, cfg: dict, catalog=None):
+    """Returns an understand.Match (kind 'app' = saved app, 'start' = Start menu) or None."""
     n = name.strip().lower().removeprefix("the ").removesuffix(" app").strip()
-    for key, item in cfg["apps"].items():
-        if n == key or n in item.get("aliases", []):
-            return key
-    return None
+    return best(n, app_candidates(cfg, catalog))
 
 
 class OpenApp(Tool):
@@ -21,27 +30,43 @@ class OpenApp(Tool):
     quick = True
     tier = Tier.LOW
     category = "Apps & windows"
-    title = "Open an app"
-    description = ("Open a desktop app from the user's approved app list. Only names in that list work; "
-                   "you cannot open anything else.")
-    examples = ["open spotify", "launch the calculator", "start discord"]
+    title = "Open any app"
+    description = ("Open a desktop app by name: the user's saved apps or anything in their Start menu "
+                   "(e.g. Photoshop, OBS, Minecraft). System tools like Command Prompt or PowerShell are blocked.")
+    examples = ["open spotify", "open photoshop", "launch OBS", "start minecraft"]
     parameters = {"type": "object", "properties": {"name": {"type": "string", "description": "App name"}},
                   "required": ["name"]}
 
     def prepare(self, args, ctx: Context):
-        name = self.arg_str(args, "name", max_len=60)
-        key = find_app(name, ctx.cfg)
-        if not key:
-            raise ToolError(f"'{name}' isn't on the approved app list ({', '.join(ctx.cfg['apps'])}).")
-        launch = ctx.cfg["apps"][key]["launch"]
-        v = validators.validate_launch_target(launch)
-        if not v.allowed:
-            raise ToolError(v.reason, security=True)
-        plan = ActionPlan(f"Open {key}", lambda: ToolResult(actions.open_app(key, ctx.cfg)),
-                          signature=f"open_app|{key}")
-        is_path = len(launch) > 2 and launch[1] == ":" and launch[2] in "\\/"
-        if is_path and ctx.platform == "win32":
-            self._fingerprint(key, launch, ctx, plan)
+        name = self.arg_str(args, "name", max_len=80)
+        m = find_app(name, ctx.cfg, ctx.catalog)
+        if not m:
+            blocked = BLOCKED_NAME_WORDS.search(name)
+            if blocked:
+                raise ToolError(f"I never open system or scripting tools like {name}.", security=True)
+            hint = suggestions(name, app_candidates(ctx.cfg, ctx.catalog))
+            raise ToolError(f"I couldn't find an app called '{name}'."
+                            + (f" Did you mean {' or '.join(hint)}?" if hint else ""))
+        if m.ambiguous:
+            raise ToolError(f"Which one: {' or '.join(m.alternatives)}?")
+        if m.kind == "start":
+            app = ctx.catalog.get(m.key)
+            why = check_app(app) if app else "it disappeared from the Start menu"
+            if why:
+                raise ToolError(f"I won't open {m.key}: {why}.", security=True)
+            plan = ActionPlan(f"Open {app.name}", lambda: ToolResult(catalog_launch(app)),
+                              signature=f"open_app|{app.name}")
+        else:
+            key = m.key
+            launch = ctx.cfg["apps"][key]["launch"]
+            v = validators.validate_launch_target(launch)
+            if not v.allowed:
+                raise ToolError(v.reason, security=True)
+            plan = ActionPlan(f"Open {key}", lambda: ToolResult(actions.open_app(key, ctx.cfg)),
+                              signature=f"open_app|{key}")
+            is_path = len(launch) > 2 and launch[1] == ":" and launch[2] in "\\/"
+            if is_path and ctx.platform == "win32":
+                self._fingerprint(key, launch, ctx, plan)
         if ctx.cfg["safety"].get("confirm_before_opening_apps"):
             plan.tier = Tier.MEDIUM
         return plan
@@ -97,6 +122,7 @@ class SwitchToApp(Tool):
 
 class ListWindows(Tool):
     name = "list_open_windows"
+    observes = True
     tier = Tier.LOW
     category = "Apps & windows"
     title = "See which windows are open"

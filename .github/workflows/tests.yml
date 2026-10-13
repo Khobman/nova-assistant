@@ -13,7 +13,46 @@ jobs:
         with:
           python-version: "3.13"
       - run: pip install -r requirements-dev.txt
+      - name: Browser for the real-browser tests (Linux)
+        if: runner.os == 'Linux'
+        run: python -m playwright install --with-deps chromium
       - run: python -m pytest -q
-      - name: Real voice model download (Windows)
-        if: runner.os == 'Windows'
-        run: python -c "from nova.voice import models; p = models.download('ci_data'); import vosk; vosk.Model(p); print('voice model OK:', p)"
+
+  windows-real:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+      - run: pip install -r requirements-dev.txt
+      - name: Cache speech models
+        uses: actions/cache@v4
+        with:
+          path: ${{ runner.temp }}\nova-ci
+          key: nova-speech-small-en-v1
+      - name: Real speech -> command
+        env:
+          NOVA_CI_DATA: ${{ runner.temp }}\nova-ci
+        run: python tests/ci_windows_real.py speech
+      - name: Real app control (Notepad)
+        run: python tests/ci_windows_real.py apps
+      - name: Build Nova.exe
+        shell: cmd
+        run: |
+          pyinstaller --noconfirm --onedir --windowed --name Nova --icon assets\nova.ico --add-data "assets;assets" ^
+            --collect-all customtkinter --collect-all vosk --collect-all _sounddevice_data ^
+            --collect-all faster_whisper --collect-all ctranslate2 --collect-all tokenizers --collect-all av ^
+            --collect-all playwright --collect-all uiautomation --collect-submodules comtypes ^
+            --collect-all ddgs --collect-all primp --collect-all lxml ^
+            --hidden-import pyttsx3.drivers --hidden-import pyttsx3.drivers.sapi5 ^
+            --hidden-import win32com.client --hidden-import pythoncom ^
+            --exclude-module onnxruntime --exclude-module speech_recognition --exclude-module matplotlib ^
+            main.py
+      - name: Packaged app self-test (incl. real transcription)
+        shell: pwsh
+        run: |
+          $p = Start-Process -FilePath dist\Nova\Nova.exe -ArgumentList '--selftest', "$env:RUNNER_TEMP\selftest.json", '--speech-model', "$env:RUNNER_TEMP\nova-ci\models\whisper-small.en", '--wav', "$env:RUNNER_TEMP\nova-ci\p0_16k.wav" -Wait -PassThru
+          Get-Content "$env:RUNNER_TEMP\selftest.json"
+          "{0:N0} MB" -f ((Get-ChildItem dist\Nova -Recurse | Measure-Object Length -Sum).Sum / 1MB)
+          exit $p.ExitCode

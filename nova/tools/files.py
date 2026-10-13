@@ -108,6 +108,7 @@ def _top_level(paths: list[str]) -> list[str]:
 # ================================================================== reading
 class FindFiles(Tool):
     name = "find_files"
+    observes = True
     quick = True
     tier = Tier.LOW
     category = "Files"
@@ -167,6 +168,7 @@ class FindFiles(Tool):
 
 class ListFolder(Tool):
     name = "list_folder"
+    observes = True
     tier = Tier.LOW
     category = "Files"
     title = "Look inside a folder"

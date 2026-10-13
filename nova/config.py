@@ -26,8 +26,8 @@ DEFAULT_CONFIG = {
         "rate": 185,
         "voice_index": 1,
         "listen_timeout": 6,
-        "hands_free": False,            # listen for "Hey Nova" all the time (offline)
-        "command_engine": "vosk",       # vosk = offline & private, google = more accurate (online)
+        "hands_free": False,            # listen for "Nova, ..." all the time (offline)
+        "speech_model": "small.en",     # Whisper model: small.en (accurate) or base.en (faster)
     },
     # The free local AI brain (Ollama). Nothing is sent to any paid service.
     "ai": {
@@ -89,7 +89,7 @@ LIMITS = {
 
 # Text settings: allowed values or a pattern they must match.
 TEXT_RULES = {
-    ("voice", "command_engine"): {"vosk", "google"},
+    ("voice", "speech_model"): {"small.en", "base.en"},
     ("ai", "ollama_url"): re.compile(r"^http://(127\.0\.0\.1|localhost|\[::1\]):\d{2,5}$"),
     ("ai", "model"): re.compile(r"^[a-z0-9][a-z0-9._:/-]{0,63}$"),
 }

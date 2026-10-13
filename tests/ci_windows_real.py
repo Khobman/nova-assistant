@@ -1,0 +1,145 @@
+"""Real-hardware checks for Windows CI (not part of the normal test run).
+
+  python tests/ci_windows_real.py speech   - Windows' own voice speaks commands into WAV files, then Nova's
+                                             real pipeline (segmenter -> 'Nova' gate -> Whisper -> parser)
+                                             must understand them
+  python tests/ci_windows_real.py apps     - app control on a real Notepad window
+"""
+import os
+import sys
+import tempfile
+import time
+import wave
+
+import numpy as np
+
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+
+DATA = os.environ.get("NOVA_CI_DATA", os.path.join(tempfile.gettempdir(), "nova-ci"))
+
+PHRASES = [
+    ("Nova, open YouTube.", "open_site", "youtube"),
+    ("Nova, open Spotify.", "open_app", "spotify"),
+    ("Nova, open Google Classroom on my school account.", "open_site", "google classroom"),
+    ("Nova, search for lo-fi music on YouTube.", "youtube_search", None),
+    ("Nova, search Drake on Spotify.", "search_in", None),
+    ("Nova, what windows are open?", "list_windows", None),
+    ("Nova, next song.", "media", "next"),
+    ("Nova, turn the volume up.", "media", "volume_up"),
+]
+
+
+def say_to_wav(text: str, path: str) -> None:
+    import pyttsx3
+    eng = pyttsx3.init()
+    eng.setProperty("rate", 170)
+    eng.save_to_file(text, path)
+    eng.runAndWait()
+    eng.stop()
+
+
+def to_16k_mono(path: str) -> bytes:
+    with wave.open(path) as w:
+        rate, ch, width = w.getframerate(), w.getnchannels(), w.getsampwidth()
+        raw = w.readframes(w.getnframes())
+    assert width == 2, width
+    a = np.frombuffer(raw, dtype=np.int16).astype(np.float32)
+    if ch > 1:
+        a = a.reshape(-1, ch).mean(axis=1)
+    if rate != 16000:
+        n = int(len(a) * 16000 / rate)
+        a = np.interp(np.linspace(0, len(a) - 1, n), np.arange(len(a)), a)
+    return a.astype(np.int16).tobytes()
+
+
+def speech() -> int:
+    from nova.config import DEFAULT_CONFIG
+    from nova.parser import parse
+    from nova.voice import models
+    from nova.voice.handsfree import HandsFree
+    from nova.voice.segmenter import Segmenter
+    from nova.voice.stt import Transcriber, build_prompt
+    from vosk import Model, SetLogLevel
+
+    os.makedirs(DATA, exist_ok=True)
+    t0 = time.time()
+    models.download_all(DATA, "small.en")
+    print(f"models ready in {time.time() - t0:.0f}s")
+    SetLogLevel(-1)
+    gate = Model(models.model_dir(DATA))
+    tr = Transcriber(models.whisper_dir(DATA, "small.en"))
+    assert tr.load(), tr.error
+    cfg = DEFAULT_CONFIG
+    prompt = build_prompt(list(cfg["sites"]) + list(cfg["apps"]))
+    failures = 0
+    for i, (text, kind, target) in enumerate(PHRASES):
+        wav = os.path.join(DATA, f"p{i}.wav")
+        say_to_wav(text, wav)
+        pcm = to_16k_mono(wav)
+        with wave.open(os.path.join(DATA, f"p{i}_16k.wav"), "wb") as w:     # for the packaged-app self-test
+            w.setnchannels(1)
+            w.setsampwidth(2)
+            w.setframerate(16000)
+            w.writeframes(pcm)
+        # put it in a realistic stream: quiet room noise, the sentence, quiet again
+        rng = np.random.default_rng(i)
+        noise = lambda s: rng.normal(0, 80, int(16000 * s)).astype(np.int16).tobytes()  # noqa: E731
+        seg = Segmenter()
+        utts = []
+        stream = noise(1.0) + pcm + noise(1.2)
+        for j in range(0, len(stream), 3200):
+            utts += seg.feed(stream[j:j + 3200])
+        got = []
+        hf = HandsFree(None, on_command=got.append, transcriber=tr, prompt=lambda: prompt,
+                       on_heard=lambda t, ok: print(f"   heard: {t!r}"))
+        t1 = time.time()
+        for u in utts:
+            hf._handle_audio(u, gate)
+        dt = time.time() - t1
+        cmd = got[0] if got else ""
+        intent = parse(cmd, cfg) if cmd else None
+        ok = bool(intent) and intent.kind == kind and (target is None or intent.target == target)
+        failures += not ok
+        print(f"{'PASS' if ok else 'FAIL'}  {text!r} -> {cmd!r} -> {intent.kind if intent else None} "
+              f"{intent.target if intent else ''}  ({len(utts)} utterance(s), {dt:.1f}s)")
+    print(f"{len(PHRASES) - failures}/{len(PHRASES)} understood")
+    return 1 if failures > 1 else 0           # allow one slip from the robotic test voice
+
+
+def apps() -> int:
+    import subprocess
+    from nova.desktop import DesktopSession
+    from nova import winctl
+    p = subprocess.Popen(["notepad.exe"])
+    try:
+        time.sleep(3)
+        s = DesktopSession(own_pid=-1)
+        snap = s.look("notepad")
+        print("window:", snap["title"], snap["process"], "items:", len(snap["items"]))
+        for it in snap["items"][:15]:
+            print("  ", it)
+        edit = next((i for i in snap["items"] if i["editable"]), None)
+        assert edit, "no editable box found in Notepad"
+        s.type(edit["id"], "Hello from Nova CI")
+        time.sleep(1)
+        snap2 = s.look("notepad")
+        print("after typing, title:", snap2["title"])
+        wins = winctl.list_windows()
+        assert any("notepad" in w.process for w in wins)
+        # safety: the console running this script must be refused
+        bad = [w for w in wins if w.process in ("cmd.exe", "powershell.exe", "pwsh.exe", "windowsterminal.exe")]
+        for w in bad[:1]:
+            try:
+                s.look(w.title)
+                print("FAIL: console window was not refused")
+                return 1
+            except Exception as e:
+                print("console refused:", e)
+        print("PASS app control")
+        return 0
+    finally:
+        subprocess.run(["taskkill", "/F", "/PID", str(p.pid)], capture_output=True)
+
+
+if __name__ == "__main__":
+    sys.exit({"speech": speech, "apps": apps}[sys.argv[1]]())

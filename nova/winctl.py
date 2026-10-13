@@ -1,7 +1,7 @@
 """Windows window control via the Windows API (ctypes). Best-effort; no-ops elsewhere.
 
-Only lists visible top-level windows and brings one to the front. It never
-types, clicks, closes or reads window contents.
+Lists visible top-level windows, brings one to the front, and tells which program owns a window.
+(Clicking and typing inside apps lives in desktop.py, with its own safety rules.)
 """
 from __future__ import annotations
 import sys
@@ -68,3 +68,21 @@ def focus(handle: int) -> bool:
     ok = bool(user32.SetForegroundWindow(handle))
     user32.BringWindowToTop(handle)
     return ok
+
+
+def foreground() -> int | None:
+    if sys.platform != "win32":
+        return None
+    import ctypes
+    h = ctypes.windll.user32.GetForegroundWindow()
+    return int(h) if h else None
+
+
+def window_pid(handle: int) -> int | None:
+    if sys.platform != "win32":
+        return None
+    import ctypes
+    from ctypes import wintypes
+    pid = wintypes.DWORD()
+    ctypes.windll.user32.GetWindowThreadProcessId(handle, ctypes.byref(pid))
+    return int(pid.value)

@@ -1,29 +1,61 @@
-"""Colours and fonts shared by every window."""
-BG = "#0E1117"
-PANEL = "#151A23"
-CARD = "#1C2330"
-CARD_HOVER = "#252D3D"
-ACCENT = "#7C5CFF"
-ACCENT_HOVER = "#6A4BF0"
-TEXT = "#E8EAF0"
-MUTED = "#8A93A6"
-USER_BUBBLE = "#2B2F6B"
-DANGER = "#E5484D"
-DANGER_HOVER = "#C93C41"
-DANGER_BG = "#4A1518"
-OK = "#30A46C"
-OK_HOVER = "#268A5B"
-WARN = "#F5A623"
-WARN_BG = "#3A2A10"
-LINK = "#8AB4FF"
+"""Nova's look: a night sky, and one star that flares when it hears you.
 
-FONT = "Segoe UI"
-MONO = "Consolas"
+Colours are deliberately few. Gold means "Nova is acting", cyan means
+"Nova is listening"; coral and mint are only for danger and success.
+"""
+import tkinter.font as tkfont
+
+NIGHT = "#0E1A2B"          # window background (deep sky)
+PANEL = "#132238"          # top bar, input dock
+CARD = "#1A2C46"           # raised surfaces
+CARD_HOVER = "#223857"
+LINE = "#28405F"           # hairlines and outlines
+TEXT = "#E9EFF7"           # starlight
+MUTED = "#8A9BB3"
+FAINT = "#5D708C"
+
+GOLD = "#FFC24B"           # the nova - action, the primary button
+GOLD_HOVER = "#F2B232"
+GOLD_INK = "#1D1606"       # text on gold
+CYAN = "#7FD8EA"           # listening
+DANGER = "#FF6B6B"
+DANGER_HOVER = "#E85A5A"
+DANGER_BG = "#3A1C27"
+OK = "#5DD39E"
+OK_HOVER = "#48BF89"
+WARN = "#FFB547"
+WARN_BG = "#33291A"
+LINK = "#9CC9FF"
+
+# Older names kept so every window shares one palette.
+BG = NIGHT
+ACCENT = GOLD
+ACCENT_HOVER = GOLD_HOVER
+USER_BUBBLE = CARD
 
 TIER_STYLE = {          # tier name -> (label, colour)
-    "SAFE": ("Safe", "#3B4558"),
+    "SAFE": ("Safe", "#3A4E6B"),
     "LOW": ("Just does it", OK),
     "MEDIUM": ("Asks first", WARN),
     "HIGH": ("Needs your click", DANGER),
-    "FORBIDDEN": ("Never", "#6B1F22"),
+    "FORBIDDEN": ("Never", "#7A2E3A"),
 }
+
+FONT = "Segoe UI"
+DISPLAY = "Segoe UI"
+MONO = "Consolas"
+
+
+def init_fonts() -> None:
+    """Use Windows 11's Segoe UI Variable when it's installed (falls back to Segoe UI)."""
+    global FONT, DISPLAY
+    try:
+        fams = set(tkfont.families())
+    except Exception:
+        return
+    if "Segoe UI Variable Text" in fams:
+        FONT = "Segoe UI Variable Text"
+    if "Segoe UI Variable Display" in fams:
+        DISPLAY = "Segoe UI Variable Display"
+    elif "Segoe UI Semibold" in fams:
+        DISPLAY = "Segoe UI Semibold"

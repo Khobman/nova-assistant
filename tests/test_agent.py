@@ -82,11 +82,19 @@ def test_research_with_sources(make_assistant, search):
     assert "[1]" in text and [s.url for s in sources] == ["https://en.wikipedia.org/wiki/Aurora"]
 
 
-def test_step_limit(make_assistant, cfg):
+def test_step_limit_counts_actions(make_assistant, cfg, opened):
     cfg["safety"]["max_steps_per_task"] = 3
-    llm = FakeLLM([call("list_open_windows")] * 10)
+    cfg["safety"]["max_actions_per_minute"] = 30
+    llm = FakeLLM([call("google_search", query=f"q{i}") for i in range(10)])
     ch = run(make_assistant(cfg, llm=llm), "keep going forever")
-    assert "stopped after 3 steps" in ch.last
+    assert "stopped after 3 actions" in ch.last and len(opened) == 3
+
+
+def test_looking_has_its_own_limit(make_assistant, cfg):
+    cfg["safety"]["max_steps_per_task"] = 3
+    llm = FakeLLM([call("list_open_windows")] * 20)
+    ch = run(make_assistant(cfg, llm=llm), "keep looking forever")
+    assert "stopped after 9 steps" in ch.last          # 3x the action limit, so it can't loop forever
 
 
 def test_cancel_stops_task(make_assistant):

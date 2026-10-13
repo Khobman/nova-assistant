@@ -183,6 +183,7 @@ def search_engine(query: str, ctx: Context, n: int = 6) -> list[dict]:
 
 class WebSearch(Tool):
     name = "web_search"
+    observes = True
     quick = True
     tier = Tier.LOW
     category = "Research"
@@ -214,6 +215,7 @@ class WebSearch(Tool):
 
 class ReadWebpage(Tool):
     name = "read_webpage"
+    observes = True
     tier = Tier.LOW
     category = "Research"
     title = "Read a web page"

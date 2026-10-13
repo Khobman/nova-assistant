@@ -293,10 +293,10 @@ def test_ai_url_must_be_local(url, ok):
 
 def test_bad_text_settings_rejected():
     raw = copy.deepcopy(DEFAULT_CONFIG)
-    raw["voice"]["command_engine"] = "evil"
+    raw["voice"]["speech_model"] = "evil"
     raw["ai"]["model"] = "model; rm -rf /"
     cfg, warn = sanitize(raw)
-    assert cfg["voice"]["command_engine"] == "vosk" and cfg["ai"]["model"] == DEFAULT_CONFIG["ai"]["model"]
+    assert cfg["voice"]["speech_model"] == "small.en" and cfg["ai"]["model"] == DEFAULT_CONFIG["ai"]["model"]
 
 
 def test_sanitize_rejects_non_dict():
