@@ -124,6 +124,17 @@ def _parse(text: str, cfg: dict, catalog=None) -> Intent:
     if t in ("thanks", "thank you", "thank you nova", "thanks nova", "cool", "nice", "great", "perfect"):
         return Intent("chat", "thanks")
 
+    m = re.fullmatch(r"(?:no[, ]+)?i (?:meant|said|mean|was saying)\s+(.+)", t) or \
+        re.fullmatch(r"no[, ]+(?:i said |i meant )?(.+?)[, ]+not .+", t)
+    if m:
+        return Intent("correction", m.group(1).strip())
+    m = re.fullmatch(r"when i say\s+(.+?)[, ]+i mean\s+(.+)", t) or re.fullmatch(r"(?:learn|remember) that\s+(.+?)\s+means\s+(.+)", t)
+    if m:
+        return Intent("teach", m.group(1), extra={"meant": m.group(2)})
+    m = re.fullmatch(r"(?:forget|stop) (?:the )?correction (?:for )?(.+)", t)
+    if m:
+        return Intent("forget_correction", m.group(1))
+
     if re.fullmatch(r"undo( that| it| the last (change|thing))?|put (it|that|them) back", t):
         return Intent("undo")
 
@@ -132,6 +143,16 @@ def _parse(text: str, cfg: dict, catalog=None) -> Intent:
         if re.fullmatch(pat, t):
             steps = 10 if re.search(r"a lot", t) else 3 if re.search(r"a (bit|little)", t) else 5
             return Intent("media", action, extra={"steps": steps})
+
+    # ---------------------------------------------------------- video & Spotify buttons
+    for pat, action in VIDEO:
+        if re.fullmatch(pat, t):
+            return Intent("video_control", action)
+    for pat, action in SPOTIFY_BUTTONS:
+        if re.fullmatch(pat, t):
+            return Intent("spotify_control", action)
+    if PICK_RE.fullmatch(t):
+        return Intent("pick_on_page", t)
 
     # ---------------------------------------------------------- files
     if re.fullmatch(r"(?:unzip|extract)(?: the| my)?(?: latest| newest| last| most recent)?(?: zip)?(?: file)?"
@@ -156,6 +177,20 @@ def _parse(text: str, cfg: dict, catalog=None) -> Intent:
         return Intent("settings", m.group(1).strip())
 
     account, t = _find_account(t, cfg)
+
+    # ---------------------------------------------------------- playing on a service
+    m = re.fullmatch(r"(?:open|launch|go to|start)\s+(spotify|youtube|netflix|disney ?plus|disney\+|prime video)"
+                     r"\s+(?:and|then)\s+(?:play|watch|put on|search for|search|find|look up)\s+(.+)", t)
+    if m:
+        return _play_intent(m.group(1), m.group(2), account)
+    m = re.fullmatch(r"(?:play|watch|put on|listen to|stream|throw on|start)\s+(.+?)\s+(?:on|in|from|using)\s+"
+                     r"(?:the\s+)?(spotify|youtube|you tube|netflix|disney ?plus|disney\+|disney|prime video|prime|"
+                     r"amazon prime)(?:\s+app)?", t)
+    if m:
+        return _play_intent(m.group(2), m.group(1), account)
+    if re.fullmatch(r"(?:play|put on|shuffle|start)\s+(?:my|our)\s+.+", t) or \
+            re.fullmatch(r"(?:play|shuffle)\s+(?:my\s+)?(?:liked|favou?rite|saved)\s+(?:songs|tracks|music)", t):
+        return Intent("spotify_play", re.sub(r"^(?:play|put on|shuffle|start)\s+", "", t), account)
 
     # ---------------------------------------------------------- searching in a specific app / site
     m = (re.fullmatch(r"(?:search|look up|look for|find|search up|play|watch|listen to|show me|pull up|put on)"
@@ -186,15 +221,19 @@ def _parse(text: str, cfg: dict, catalog=None) -> Intent:
     if m:
         return Intent("search_in", m.group(1) or m.group(2), account, {"service": "dictionary"})
 
-    # "play X": a game/app if X is one, otherwise music
+    # "play X": a game/app if X is one, otherwise music (Spotify if you have it); "watch X": YouTube
     m = re.fullmatch(r"(?:play|put on|listen to)\s+(.+)", t)
     if m:
         name = m.group(1)
         hit = resolve_name(name, cfg, catalog, threshold=0.85)
         if hit and hit.kind in ("app", "start") and not hit.ambiguous:
             return Intent("open_app", hit.key)
-        music = "spotify" if "spotify" in cfg["apps"] else "youtube"
-        return _search_intent(music, name, account)
+        if re.search(r"\b(video|trailer|vlog|tutorial|episode)\b", name):
+            return Intent("youtube_play", name, account)
+        return Intent("spotify_play" if "spotify" in cfg["apps"] else "youtube_play", name, account)
+    m = re.fullmatch(r"(?:watch|show me)\s+(?!(?:the\s+)?(?:first|second|third|next|last)\b)(.+)", t)
+    if m and not resolve_name(m.group(1), cfg, catalog, threshold=0.9):
+        return Intent("youtube_play", m.group(1), account)
 
     # ---------------------------------------------------------- web search
     m = re.fullmatch(r"(?:search|look up|google|search up)\s+(?:for\s+|up\s+)?(.+?)(?:\s+on\s+google)?", t)
@@ -225,6 +264,47 @@ def _parse(text: str, cfg: dict, catalog=None) -> Intent:
     return Intent("unknown", t, account)
 
 
+def _play_intent(service: str, what: str, account) -> Intent:
+    svc = re.sub(r"\s+", " ", service.replace("+", " plus")).strip()
+    what = what.strip()
+    if svc == "spotify":
+        return Intent("spotify_play", what, account)
+    if svc in ("youtube", "you tube"):
+        return Intent("youtube_play", what, account)
+    svc = {"disney": "disney plus", "disneyplus": "disney plus", "disney plus": "disney plus", "prime": "prime video",
+           "amazon prime": "prime video", "prime video": "prime video", "netflix": "netflix"}.get(svc, svc)
+    return Intent("stream_play", what, account, {"service": svc})
+
+
+VIDEO = [
+    (r"skip (?:the |this )?ads?|skip ad", "skip_ad"),
+    (r"skip (?:the )?(?:intro|recap|opening)", "skip_intro"),
+    (r"(?:play the |go to the )?next episode", "next_episode"),
+    (r"(?:go |make it |make the video |put it in )?full ?screen(?: mode)?", "fullscreen"),
+    (r"(?:exit|leave|close|get out of) full ?screen", "exit_fullscreen"),
+    (r"(?:turn on|turn off|show|hide|toggle|put on|enable|disable) (?:the )?(?:captions|subtitles|cc|closed captions)", "captions"),
+    (r"(?:play the )?next video|skip (?:this|the) video", "next"),
+    (r"skip (?:ahead|forward)|fast forward|go forward(?: (?:a bit|10 seconds))?", "forward"),
+    (r"rewind|go back (?:a bit|10 seconds)", "back"),
+    (r"theater mode|cinema mode", "theater"),
+]
+SPOTIFY_BUTTONS = [
+    (r"(?:like|save|heart) (?:this|the|that) (?:song|track)|add (?:this|the) (?:song )?to my liked songs|i like this song", "like"),
+    (r"(?:turn off|disable|stop) shuffl(?:e|ing)|shuffle off|no shuffle", "shuffle_off"),
+    (r"(?:turn on |enable |toggle )?shuffle(?: on| mode)?|shuffle (?:it|this|the songs)", "shuffle_on"),
+    (r"(?:turn off|disable|stop) repeat(?:ing)?|repeat off|no repeat", "repeat_off"),
+    (r"repeat (?:this|the|that) (?:song|track|one)|put (?:this|it|the song) on repeat|loop (?:this|the) song", "repeat_one"),
+    (r"(?:turn on |enable )?repeat(?: on| mode| (?:this|the) (?:playlist|album))?", "repeat_all"),
+    (r"(?:show|open)(?: me)? (?:the )?lyrics", "lyrics"),
+    (r"(?:show|open)(?: me)? (?:the |my )?queue", "queue"),
+]
+PICK_RE = re.compile(
+    r"(?:play|click|open|watch|pick|choose|select|start|put on)\s+(?:on\s+)?(?:the\s+)?"
+    r"(?:(?:first|1st|second|2nd|third|3rd|fourth|4th|fifth|5th|sixth|last|top)\s+(?:one|video|result|link|show|movie|"
+    r"episode|option|thing)(?:\s+.*)?|(?:one|video|show|movie)\s+(?:by|about|called|from|with|named|titled)\s+.+|"
+    r"[\w' ]{2,40}\s+(?:one|video)(?:\s+(?:on the screen|on screen|here))?)")
+
+
 def _search_intent(service: str, query: str, account) -> Intent:
     query = re.sub(r"^(?:the|some)\s+", "", query.strip()) if service != "dictionary" else query.strip()
     if service == "youtube":
@@ -234,7 +314,20 @@ def _search_intent(service: str, query: str, account) -> Intent:
     return Intent("search_in", query, account, {"service": service})
 
 
+MEDIA_SITES = {"youtube": "https://www.youtube.com", "netflix": "https://www.netflix.com",
+               "disney plus": "https://www.disneyplus.com", "prime video": "https://www.primevideo.com",
+               "twitch": "https://www.twitch.tv"}
+MEDIA_ALIASES = {"you tube": "youtube", "yt": "youtube", "disney+": "disney plus", "disney": "disney plus",
+                 "disneyplus": "disney plus", "prime": "prime video", "amazon prime": "prime video",
+                 "amazon prime video": "prime video"}
+
+
 def _open_intent(name: str, cfg: dict, catalog, account) -> Intent | None:
+    # Video sites open in Nova's browser (unless you name an account), so "play the second video" works after.
+    n = norm(re.sub(r"^(?:the|my)\s+", "", name.strip()))
+    n = MEDIA_ALIASES.get(n, n)
+    if not account and cfg["browser"].get("media_in_nova_browser", True) and n in MEDIA_SITES:
+        return Intent("media_site", n)
     hit = resolve_name(name, cfg, catalog, account)
     if not hit:
         return None

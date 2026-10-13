@@ -468,7 +468,8 @@ class NovaApp(ctk.CTk):
 
     def speech_prompt(self) -> str:
         cfg = self.brain.cfg
-        names = list(cfg["sites"]) + [a for s in cfg["sites"].values() for a in s.get("aliases", [])]
+        names = list(self.brain.vocab.names[:45])            # songs, artists, shows you've used - newest first
+        names += list(cfg["sites"]) + [a for s in cfg["sites"].values() for a in s.get("aliases", [])]
         names += list(cfg["apps"])
         try:
             names += [a.name for a in self.brain.catalog.apps()][:60]

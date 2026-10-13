@@ -38,7 +38,7 @@ KEYS = {"enter": "Enter", "tab": "Tab", "shift+tab": "Shift+Tab", "escape": "Esc
 TRUSTED_SITES = {"google.com", "youtube.com", "wikipedia.org", "amazon.ca", "amazon.com", "reddit.com", "github.com",
                  "stackoverflow.com", "twitch.tv", "spotify.com", "khanacademy.org", "quizlet.com", "roblox.com",
                  "steampowered.com", "curseforge.com", "minecraft.wiki", "merriam-webster.com", "ebay.ca",
-                 "netflix.com", "microsoft.com", "office.com", "bing.com", "duckduckgo.com", "britannica.com",
+                 "netflix.com", "disneyplus.com", "primevideo.com", "microsoft.com", "office.com", "bing.com", "duckduckgo.com", "britannica.com",
                  "nasa.gov", "bbc.com", "cbc.ca", "weather.gc.ca", "theweathernetwork.com", "desmos.com", "canva.com"}
 
 

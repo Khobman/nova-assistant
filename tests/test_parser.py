@@ -20,7 +20,8 @@ def test_open_app(cfg):
 def test_searches(cfg):
     assert p("search for best pizza near me", cfg) == ("search", "best pizza near me", None)
     assert p("google how tall is mount everest", cfg) == ("search", "how tall is mount everest", None)
-    assert p("play lofi beats on youtube", cfg) == ("youtube_search", "lofi beats", None)
+    assert p("play lofi beats on youtube", cfg) == ("youtube_play", "lofi beats", None)
+    assert p("search lofi beats on youtube", cfg) == ("youtube_search", "lofi beats", None)
     assert p("search minecraft tutorials on youtube on my personal account", cfg) == \
         ("youtube_search", "minecraft tutorials", "personal")
 

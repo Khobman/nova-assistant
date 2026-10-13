@@ -42,6 +42,7 @@ DEFAULT_CONFIG = {
     "browser": {
         "chrome_path": "C:/Program Files/Google/Chrome/Application/chrome.exe",
         "default_account": "personal",  # used for searches and links when you don't name an account
+        "media_in_nova_browser": True,  # open YouTube/Netflix/... in Nova's browser, so it can pick and play videos
     },
     # Find profile names: open Chrome with that account -> chrome://version -> "Profile Path".
     "accounts": {
@@ -182,6 +183,8 @@ def sanitize(raw: dict) -> tuple[dict, list[str]]:
     b = raw.get("browser", {})
     if isinstance(b, dict) and isinstance(b.get("chrome_path"), str):
         cfg["browser"]["chrome_path"] = b["chrome_path"].strip()
+    if isinstance(b, dict) and isinstance(b.get("media_in_nova_browser"), bool):
+        cfg["browser"]["media_in_nova_browser"] = b["media_in_nova_browser"]
     if isinstance(b, dict) and "default_account" in b:
         da = b["default_account"]
         cfg["browser"]["default_account"] = da.strip().lower() if isinstance(da, str) and da.strip() else None

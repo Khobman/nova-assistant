@@ -52,6 +52,29 @@ def voice_fix(text: str) -> str:
     return t
 
 
+_PHON = [("tch", "ch"), ("sch", "sk"), ("ph", "f"), ("ck", "k"), ("gh", "g"), ("dg", "j"), ("wh", "w"),
+         ("wr", "r"), ("kn", "n"), ("sh", "x"), ("ch", "x"), ("th", "0"), ("ce", "se"), ("ci", "si"), ("cy", "sy"),
+         ("c", "k"), ("q", "k"), ("x", "ks"), ("z", "s"), ("v", "f"), ("ie", "y"), ("ee", "y")]
+
+
+def phonetic(word: str) -> str:
+    """A rough 'sounds like' key: Billie Eilish ~ billy eyelash, Kanye ~ Konya, Lunar Klient ~ Lunar Client."""
+    w = re.sub(r"[^a-z]", "", (word or "").lower())
+    if not w:
+        return ""
+    for a, b in _PHON:
+        w = w.replace(a, b)
+    first, rest = w[0], w[1:]
+    rest = re.sub(r"[aeiouyhw]", "", rest)
+    first = "a" if first in "aeiouy" else first
+    out = first + rest
+    return re.sub(r"(.)\1+", r"\1", out)
+
+
+def phonetic_phrase(s: str) -> str:
+    return " ".join(phonetic(w) for w in norm(s).split() if w)
+
+
 def _words(s: str) -> list[str]:
     return [w for w in norm(s).split() if w not in STOP]
 
@@ -80,6 +103,11 @@ def score(phrase: str, name: str) -> float:
             return 0.9 if len(pw) == len(core) else 0.86
         if "".join(pw) == "".join(core):
             return 0.93
+    pk, nk = phonetic_phrase(p), phonetic_phrase(n)
+    if len(ps) >= 4 and pk and pk == nk:
+        return 0.88
+    if len(ps) >= 5 and pk and pk.replace(" ", "") == nk.replace(" ", "") and len(pk.replace(" ", "")) >= 4:
+        return 0.86                                     # "net flicks" -> "netflix"                                     # sounds the same: "lunar klient" -> "lunar client"
     r = difflib.SequenceMatcher(None, ps, ns).ratio()
     if len(ps) >= 4 and (ns.startswith(ps) or ps.startswith(ns)) and min(len(ps), len(ns)) / max(len(ps), len(ns)) > 0.6:
         r = max(r, 0.84)

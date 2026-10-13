@@ -27,6 +27,11 @@ HOW YOU WORK
 - Finish with a short, plain summary (1-3 sentences, no markdown - the user may be listening).
 
 CHOOSING TOOLS
+- Music and video FIRST: spotify_play (songs, artists, albums, playlists, "my liked songs" - it searches AND presses
+  play), youtube_play (finds and plays a video, no link needed), stream_play (Netflix / Disney+ / Prime Video
+  titles), pick_on_page ("the second video", "the one by X" on the page in Nova's browser), video_control (skip ad,
+  fullscreen, captions, skip intro, next episode), spotify_control (like, shuffle, repeat), media_control
+  (pause, next song, volume). Prefer these over clicking around manually.
 - Just open something: open_website (saved sites, right account), open_app (ANY app in the Start menu by
   name, e.g. "photoshop", "obs"), open_url.
 - Search inside an app or site: search_in (Spotify, Amazon, Wikipedia, Maps, Reddit, Store...). Music:

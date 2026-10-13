@@ -19,8 +19,9 @@ from typing import Protocol
 
 from . import actions
 from .catalog import AppCatalog
+from .vocab import Vocabulary
 from .config import DEFAULT_CONFIG, base_dir, config_path, data_dir, save_config
-from .parser import MAX_INPUT, Intent, parse
+from .parser import MAX_INPUT, MEDIA_SITES, Intent, parse
 from .security import (CONFIRM_ANY, CONFIRM_BUTTON, CONFIRM_NO_VOICE, AuditLog, FileScope, SafeFetcher,
                        SecurityGuard, Tier, TrustStore, is_elevated, known_folders, policy)
 from .security import validators
@@ -92,6 +93,8 @@ class Assistant:
         self.journal = UndoJournal(os.path.join(self.data_path, "undo.json"))
         self.toolbox = default_toolbox()
         self.catalog = catalog if catalog is not None else AppCatalog()
+        self.vocab = Vocabulary(os.path.join(self.data_path, "vocab.json"))
+        self.last_voice: str | None = None          # what Nova last heard (for "I meant ...")
         self.browser = None             # Nova's own browser, started on first use
         self.desktop = None             # app control session
         self._llm_override, self._fetcher_override, self._folders = llm, fetcher, folders
@@ -236,7 +239,23 @@ class Assistant:
                 self.current = None
 
     def _run(self, text: str, channel: Channel, task: Task) -> None:
+        if task.source == "voice":
+            fixed = self.vocab.apply(text)
+            if fixed != text:
+                channel.progress(f"Heard “{text}” → using “{fixed}”", speak=False)
+            heard, text = text, fixed
         intent = parse(text, self.cfg, task.source, self.catalog)
+        if intent.kind == "correction":
+            return self._correction(intent.target, channel, task)
+        if intent.kind == "teach":
+            why = self.vocab.add_correction(intent.target, intent.extra.get("meant", ""))
+            return channel.say(why or f"Got it. When I hear “{intent.target}”, I'll take it as "
+                                      f"“{intent.extra.get('meant')}”.")
+        if intent.kind == "forget_correction":
+            return channel.say("Forgotten." if self.vocab.forget(intent.target) else
+                               f"I didn't have a correction for “{intent.target}”.")
+        if task.source == "voice":
+            self.last_voice = heard
         if intent.kind == "chat":
             return channel.say(self._chat(intent.target), kind="help" if intent.target == "help" else "reply")
 
@@ -246,6 +265,8 @@ class Assistant:
         if quick:
             name, args = quick
             res = self.execute_tool(name, args, task, channel)
+            if res.ok:
+                self._learn_names(name, res.text)
             return channel.say(res.text, kind="reply" if res.ok else "info")
 
         if intent.kind == "unknown" and intent.target in self.quarantined_names:
@@ -267,6 +288,30 @@ class Assistant:
         return channel.say("Sorry, I didn't get that. Try 'open youtube on my personal account', or say 'help'. "
                            f"For bigger tasks I need the free AI brain{hint}.")
 
+    def _correction(self, meant: str, channel: Channel, task: Task) -> None:
+        """'I meant Spotify' - redo the last voice command with the right words and remember the fix."""
+        if not self.last_voice:
+            return self._run(meant, channel, task)
+        learned = self.vocab.learn_from_retry(self.last_voice, meant)
+        if learned:
+            channel.progress("Learned: " + ", ".join(f"“{h}” means “{m}”" for h, m in learned), speak=False)
+        retry = meant
+        if len(meant.split()) <= 3 and learned:      # "I meant Spotify" -> redo the whole command with the fix
+            retry = self.vocab.apply(self.last_voice)
+        self.last_voice = None
+        return self._run(retry, channel, task)
+
+    def _learn_names(self, tool: str, text: str) -> None:
+        """After playing/opening something, remember its name so speech recognition spells it right."""
+        if tool not in ("spotify_play", "youtube_play", "stream_play", "pick_on_page", "open_app"):
+            return
+        m = re.search(r"Playing “?(.+?)”?(?: by (.+?))? (?:on|from) ", text) or re.search(r"Opening (.+?)\.", text)
+        if m:
+            names = [g for g in m.groups() if g]
+            if tool == "youtube_play":
+                names = names[1:] if len(names) > 1 else []          # channel names, not long video titles
+            self.vocab.add_names(*names)
+
     def _quick_tool(self, intent: Intent) -> tuple[str, dict] | None:
         k, t, a = intent.kind, intent.target, intent.account
         return {
@@ -280,6 +325,13 @@ class Assistant:
             "search_in": ("search_in", {"service": intent.extra.get("service", ""), "query": t, "account": a}),
             "media": ("media_control", {"action": t, "steps": intent.extra.get("steps", 5)}),
             "settings": ("open_settings_page", {"page": t}),
+            "spotify_play": ("spotify_play", {"request": t}),
+            "spotify_control": ("spotify_control", {"action": t}),
+            "youtube_play": ("youtube_play", {"request": t}),
+            "stream_play": ("stream_play", {"service": intent.extra.get("service", ""), "title": t}),
+            "pick_on_page": ("pick_on_page", {"request": t}),
+            "video_control": ("video_control", {"action": t}),
+            "media_site": ("browser_open", {"url": MEDIA_SITES.get(t, "")}),
             "undo": ("undo_last_change", {}),
             "open_folder": ("open_folder", {"path": t}),
         }.get(k)

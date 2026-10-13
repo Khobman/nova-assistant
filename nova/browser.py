@@ -209,7 +209,11 @@ class BrowserSession:
             try:
                 ctx = pw.chromium.launch_persistent_context(
                     self.profile_dir, channel=channel, headless=False, no_viewport=True, accept_downloads=False,
-                    args=["--no-first-run", "--no-default-browser-check", "--disable-features=Translate"])
+                    args=["--no-first-run", "--no-default-browser-check", "--disable-features=Translate",
+                          "--autoplay-policy=no-user-gesture-required", "--start-maximized"],
+                    # Let Chrome install its video-protection component (needed by Netflix, Disney+ ...)
+                    # and hide the "controlled by automated software" bar.
+                    ignore_default_args=["--disable-component-update", "--enable-automation"])
                 return pw, ctx, channel
             except Exception as e:
                 last = e
@@ -270,6 +274,14 @@ class BrowserSession:
 
     def element(self, eid: int) -> dict | None:
         return self.elements.get(eid)
+
+    def with_page(self, fn, timeout: float = 60):
+        """Run fn(page) on the browser thread (for site-specific helpers like YouTube and Netflix)."""
+        def job():
+            page = self._ensure()
+            self.blocked.clear()
+            return fn(page)
+        return self.call(job, timeout=timeout)
 
     def click(self, eid: int) -> dict:
         def job():

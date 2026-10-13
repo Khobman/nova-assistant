@@ -39,9 +39,10 @@ def p(text, cfg, catalog=None):
 
 # ---------------------------------------------------------------- what Nova actually heard on the user's PC
 @pytest.mark.parametrize("heard,kind,target", [
-    ("open you tube", "open_site", "youtube"),
-    ("Nova, open YouTube.", "open_site", "youtube"),
-    ("youtube", "open_site", "youtube"),
+    ("open you tube", "media_site", "youtube"),                  # video sites open in Nova's browser
+    ("Nova, open YouTube.", "media_site", "youtube"),
+    ("youtube", "media_site", "youtube"),
+    ("open youtube on my personal account", "open_site", "youtube"),  # naming an account -> your Chrome
     ("classroom", "open_site", "google classroom"),
     ("Open Spotify, please.", "open_app", "spotify"),
     ("can you open up google class room for me", "open_site", "google classroom"),
@@ -94,7 +95,6 @@ def test_ai_cannot_open_blocked_tools_even_by_exact_name(make_assistant, catalog
 # ---------------------------------------------------------------- searching in apps/sites
 @pytest.mark.parametrize("text,service,query", [
     ("search drake on spotify", "spotify", "drake"),
-    ("play lofi beats on spotify", "spotify", "lofi beats"),
     ("look up wireless earbuds on amazon", "amazon", "wireless earbuds"),
     ("search wikipedia for black holes", "wikipedia", "black holes"),
     ("find chemistry notes on quizlet", "quizlet", "chemistry notes"),
@@ -109,7 +109,7 @@ def test_search_in(cfg, text, service, query):
 
 
 def test_play_music_vs_play_game(cfg, catalog):
-    assert p("play drake", cfg, catalog)[:2] == ("search_in", "drake")
+    assert p("play drake", cfg, catalog)[:2] == ("spotify_play", "drake")
     assert p("play minecraft", cfg, catalog)[:2] == ("open_app", "Minecraft Launcher")
 
 

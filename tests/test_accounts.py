@@ -64,7 +64,7 @@ def test_account_picker_saves_and_approves(make_assistant, opened):
     assert "School → Default" in msg and not a.pending_changes
     assert a.cfg["accounts"]["school"]["chrome_profile"] == "Default"
     assert json.load(open(a.cfg_path))["accounts"]["personal"]["chrome_profile"] == "Profile 2"
-    run(a, "open youtube")
+    run(a, "open gmail")
     assert opened[-1][1] == "personal"
 
 

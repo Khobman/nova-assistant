@@ -23,7 +23,7 @@ def build_prompt(names: list[str], assistant: str = "Nova") -> str:
     extra, used = [], len(base)
     for n in names:
         n = re.sub(r"[^\w .'+&-]", "", n).strip()
-        if n and used + len(n) + 2 < 700:
+        if n and used + len(n) + 2 < 800 and n.lower() not in {e.lower() for e in extra}:
             extra.append(n.title() if n.islower() else n)
             used += len(n) + 2
     return base + (" Names: " + ", ".join(extra) + "." if extra else "")

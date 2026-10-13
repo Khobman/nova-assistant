@@ -26,7 +26,7 @@ def test_normal_requests_run(make_assistant, opened):
 
 def test_admin_mode_blocks_everything_but_chat(make_assistant, opened):
     a = make_assistant(elevated=True)
-    assert "Administrator" in run(a, "open youtube").last
+    assert "Administrator" in run(a, "open gmail").last
     assert "Hey" in run(a, "hello").last
     assert opened == []
 
@@ -53,10 +53,10 @@ def test_user_only_tool_not_usable_by_ai(make_assistant, opened):
 def test_pause_blocks(make_assistant, opened):
     a = make_assistant()
     a.set_paused(True)
-    assert "pause" in run(a, "open youtube").last.lower()
+    assert "pause" in run(a, "open gmail").last.lower()
     a.set_paused(False)
-    run(a, "open youtube")
-    assert opened == [("https://www.youtube.com", "personal")]
+    run(a, "open gmail")
+    assert opened == [("https://mail.google.com", "personal")]
 
 
 def test_unknown_account_refused(make_assistant, opened):
@@ -132,8 +132,8 @@ def test_rate_limit_hard_cap():
 def test_repeat_guard(make_assistant, opened):
     a = make_assistant()
     for _ in range(3):
-        run(a, "open youtube")
-    assert "several times" in run(a, "open youtube").last and len(opened) == 3
+        run(a, "open gmail")
+    assert "several times" in run(a, "open gmail").last and len(opened) == 3
 
 
 def test_rate_limit(make_assistant, opened):
@@ -149,7 +149,7 @@ def test_auto_pause_after_repeated_risky_requests(make_assistant, opened):
     run(a, "go to evil.com/run.bat")
     ch = run(a, "go to evil.com/x.msi")
     assert any(k == "alert" for k, _, _ in ch.messages) and a.guard.paused
-    assert "pause" in run(a, "open youtube").last.lower() and opened == []
+    assert "pause" in run(a, "open gmail").last.lower() and opened == []
 
 
 def test_typos_dont_trigger_auto_pause(make_assistant):
