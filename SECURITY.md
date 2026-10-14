@@ -178,6 +178,12 @@ other keys. Start with Windows writes one entry (Nova's own .exe with `--tray`) 
 only when you switch it on in Settings. Weather uses Open-Meteo's two fixed addresses and sends only the
 city name.
 
+### 6d7. Clean program launches (v0.6)
+The packaged app tells Windows to load DLLs from its own folder, and Windows hands that setting to every
+program it starts. Every launch (apps, Chrome, Spotify, Ollama, Nova's browser driver, files and links) goes
+through `nova/proc.py: clean_launch()`, which switches it off for that moment - so other programs never load
+Nova's copies of system libraries. A test fails if any launch skips it.
+
 ### 6e. Speech models and the natural voice — T19
 Every Whisper file is pinned to a SHA-256 fingerprint and exact size in the code, from a pinned repository
 revision; any mismatch is deleted. Hosts are limited to Hugging Face and its CDN (*.hf.co), re-checked on
