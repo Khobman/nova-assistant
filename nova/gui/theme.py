@@ -44,11 +44,14 @@ TIER_STYLE = {          # tier name -> (label, colour)
 FONT = "Segoe UI"
 DISPLAY = "Segoe UI"
 MONO = "Consolas"
+NUM = "Segoe UI"            # clock and countdowns: Bahnschrift (ships with Windows 10/11) when present
+GOLD_SOFT = "#3A3220"       # gold-tinted surface (timer pills, the selected voice)
+CYAN_SOFT = "#173847"       # cyan-tinted surface (now playing, listening)
 
 
 def init_fonts() -> None:
     """Use Windows 11's Segoe UI Variable when it's installed (falls back to Segoe UI)."""
-    global FONT, DISPLAY
+    global FONT, DISPLAY, NUM
     try:
         fams = set(tkfont.families())
     except Exception:
@@ -59,3 +62,7 @@ def init_fonts() -> None:
         DISPLAY = "Segoe UI Variable Display"
     elif "Segoe UI Semibold" in fams:
         DISPLAY = "Segoe UI Semibold"
+    if "Bahnschrift" in fams:
+        NUM = "Bahnschrift"
+    elif "Bahnschrift Light" in fams:
+        NUM = "Bahnschrift Light"

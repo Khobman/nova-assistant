@@ -68,3 +68,58 @@ class Chip(ctk.CTkButton):
         super().__init__(master, text=text, height=30, corner_radius=15, fg_color="transparent", border_width=1,
                          border_color=T.LINE, hover_color=T.CARD, text_color=T.MUTED, font=(T.FONT, 12),
                          command=command, width=10)
+
+
+class Pill(ctk.CTkFrame):
+    """A small live badge under the star: a running timer, the next reminder, or the song that's playing.
+    Clicking it does something useful (cancel menu / open Spotify)."""
+
+    def __init__(self, master, icon: str, text: str, kind: str = "timer", on_click=None):
+        fg, ink = {"timer": (T.GOLD_SOFT, T.GOLD), "music": (T.CYAN_SOFT, T.CYAN),
+                   "reminder": (T.CARD, T.TEXT)}.get(kind, (T.CARD, T.TEXT))
+        super().__init__(master, fg_color=fg, corner_radius=14, height=28)
+        self.icon = ctk.CTkLabel(self, text=icon, text_color=ink, font=(T.FONT, 12))
+        self.icon.pack(side="left", padx=(10, 4))
+        self.label = ctk.CTkLabel(self, text=text, text_color=T.TEXT, font=(T.FONT, 12))
+        self.label.pack(side="left")
+        self.value = ctk.CTkLabel(self, text="", text_color=ink, font=(T.NUM, 13))
+        self.value.pack(side="left", padx=(6, 10))
+        if on_click:
+            for w in (self, self.icon, self.label, self.value):
+                w.bind("<Button-1>", lambda e: on_click())
+                w.configure(cursor="hand2")
+
+    def set(self, text: str | None = None, value: str | None = None):
+        if text is not None and self.label.cget("text") != text:
+            self.label.configure(text=text)
+        if value is not None and self.value.cget("text") != value:
+            self.value.configure(text=value)
+
+
+class PictureCard(ctk.CTkFrame):
+    """A small preview of the screenshot Nova is looking at, so you know exactly what it saw."""
+
+    def __init__(self, master, png: bytes, caption: str, width: int = 300):
+        super().__init__(master, fg_color=T.CARD, corner_radius=12)
+        from ..screen import thumbnail
+        img = thumbnail(png, width)
+        self._img = ctk.CTkImage(light_image=img, dark_image=img, size=img.size)
+        ctk.CTkLabel(self, text="", image=self._img).pack(padx=6, pady=(6, 2))
+        ctk.CTkLabel(self, text=caption, text_color=T.MUTED, font=(T.FONT, 11), anchor="w",
+                     wraplength=width).pack(fill="x", padx=10, pady=(0, 6))
+
+
+class Toggle(ctk.CTkFrame):
+    """A settings row: title, one line of explanation, and a switch."""
+
+    def __init__(self, master, title: str, sub: str, value: bool, on_change, accent: str | None = None):
+        super().__init__(master, fg_color="transparent")
+        self.var = ctk.BooleanVar(value=value)
+        text = ctk.CTkFrame(self, fg_color="transparent")
+        text.pack(side="left", fill="x", expand=True)
+        ctk.CTkLabel(text, text=title, text_color=T.TEXT, font=(T.FONT, 13), anchor="w").pack(fill="x")
+        if sub:
+            ctk.CTkLabel(text, text=sub, text_color=T.MUTED, font=(T.FONT, 12), anchor="w", justify="left",
+                         wraplength=480).pack(fill="x")
+        ctk.CTkSwitch(self, text="", variable=self.var, width=46, progress_color=accent or T.GOLD,
+                      button_color=T.TEXT, command=lambda: on_change(self.var.get())).pack(side="right", padx=(12, 0))

@@ -88,6 +88,14 @@ def resolve_name(name: str, cfg: dict, catalog=None, account: str | None = None,
 def parse(text: str, cfg: dict, source: str = "text", catalog=None) -> Intent:
     intent = _parse(text[:MAX_INPUT] if isinstance(text, str) else "", cfg, catalog)
     intent.source = source
+    if intent.kind == "spotify_play":
+        # "play my liked songs on shuffle" / "shuffle my chill playlist" -> play it, then shuffle on
+        m = re.search(r"\s+(?:on shuffle|shuffled|in shuffle(?: mode)?|with shuffle(?: on)?)$", intent.target)
+        if m:
+            intent.target = intent.target[:m.start()].strip()
+            intent.extra["shuffle"] = True
+        elif re.match(r"\s*(?:(?:hey |ok |okay )?nova[, ]+)?shuffle\b", (text or "").lower()):
+            intent.extra["shuffle"] = True
     return intent
 
 
@@ -128,7 +136,7 @@ def _parse(text: str, cfg: dict, catalog=None) -> Intent:
         re.fullmatch(r"no[, ]+(?:i said |i meant )?(.+?)[, ]+not .+", t)
     if m:
         return Intent("correction", m.group(1).strip())
-    m = re.fullmatch(r"when i say\s+(.+?)[, ]+i mean\s+(.+)", t) or re.fullmatch(r"(?:learn|remember) that\s+(.+?)\s+means\s+(.+)", t)
+    m = re.fullmatch(r"(?:(?:remember|note)(?: that)? )?when i say\s+(.+?)[, ]+i mean\s+(.+)", t) or re.fullmatch(r"(?:learn|remember) that\s+(.+?)\s+means\s+(.+)", t)
     if m:
         return Intent("teach", m.group(1), extra={"meant": m.group(2)})
     m = re.fullmatch(r"(?:forget|stop) (?:the )?correction (?:for )?(.+)", t)
@@ -137,6 +145,16 @@ def _parse(text: str, cfg: dict, catalog=None) -> Intent:
 
     if re.fullmatch(r"undo( that| it| the last (change|thing))?|put (it|that|them) back", t):
         return Intent("undo")
+
+    personal = _personal_intent(t)
+    if personal:
+        return personal
+    screen = _screen_intent(t)
+    if screen:
+        return screen
+    info = _info_intent(t)
+    if info:
+        return info
 
     # ---------------------------------------------------------- music / volume
     for pat, action in MEDIA:
@@ -264,6 +282,130 @@ def _parse(text: str, cfg: dict, catalog=None) -> Intent:
     return Intent("unknown", t, account)
 
 
+KINDS = {"timer": "timer", "timers": "timer", "reminder": "reminder", "reminders": "reminder", "alarm": "alarm",
+         "alarms": "alarm"}
+
+
+def _personal_intent(t: str) -> Intent | None:
+    """Timers, reminders, alarms and memory."""
+    from . import reminders as R
+    # ---- what's coming up / time left
+    if re.fullmatch(r"(?:how (?:long|much time|many minutes)(?: is| 's|s)?(?: there)? left|how long (?:until|till|before) "
+                    r"(?:my|the) (?:\w+ )?timer(?: (?:goes off|is done|ends))?|time left|timer status|check (?:my|the) "
+                    r"timer)(?: on (?:my|the) (?:\w+ )?timer)?", t):
+        return Intent("list_reminders", "timer")
+    m = re.fullmatch(r"(?:what|which|show(?: me)?|list|tell me)(?: are| is)?(?: all)?(?: my| the)? (timers?|reminders?|alarms?)"
+                     r"(?: (?:do i have|are there|are set|i have|i set|are on))?(?: set)?|(?:do i have|are there) any "
+                     r"(timers?|reminders?|alarms?)(?: set)?|what(?:'s| is| do i have) coming up", t)
+    if m:
+        word = m.group(1) or m.group(2) or ""
+        return Intent("list_reminders", KINDS.get(word, ""))
+    # ---- cancel
+    m = re.fullmatch(r"(?:cancel|stop|delete|remove|clear|turn off|get rid of|end)\s+(.*\b(timers?|reminders?|alarms?)\b.*)", t)
+    if m:
+        return Intent("cancel_reminder", m.group(1), extra={"kind": KINDS.get(m.group(2), "")})
+    # ---- timers
+    if re.search(r"\btimer\b", t) and not re.search(r"\b(how|what|which|left|show|list)\b", t):
+        d = R.parse_duration(t)
+        label = ""
+        if d:
+            rest = (t[:d[1][0]] + " " + t[d[1][1]:])
+            label = re.sub(r"\b(set|start|make|create|put|on|me|up|a|an|the|my|timer|for|of|called|named|labell?ed|"
+                           r"please|now|countdown)\b", " ", rest)
+            label = re.sub(r"\s+", " ", label).strip()
+        return Intent("set_timer", t[d[1][0]:d[1][1]] if d else "", extra={"label": label})
+    m = re.fullmatch(r"(?:count ?down|time me)(?: for)?\s+(.+)", t)
+    if m and R.parse_duration(m.group(1)):
+        return Intent("set_timer", m.group(1), extra={"label": ""})
+    # ---- alarms
+    m = re.fullmatch(r"(?:(?:please )?wake me(?: up)?|set (?:an |my |the |a )?alarm|(?:make|create|add) (?:an |a )?alarm|"
+                     r"alarm)(?:\s+(?:for|at))?\s*(.*)", t)
+    if m:
+        return Intent("set_alarm", m.group(1).strip())
+    # ---- reminders
+    m = re.fullmatch(r"(?:remind me|set (?:a |an )?reminder|(?:make|create|add) (?:a )?reminder|don'?t let me forget|"
+                     r"remember to)\s*(?:to |about |that |of |for )?(.*)", t)
+    if m:
+        rest = m.group(1).strip()
+        if t.startswith("remember to"):
+            rest = rest if rest.startswith("to ") else rest
+        got = R.parse_when(rest)
+        text = R.strip_spans(rest, got[2]) if got else rest
+        text = re.sub(r"^(?:to|about|that|of|me to)\s+", "", text).strip()
+        text = re.sub(r"\s+(?:to|about)$", "", text)
+        when = rest[got[2][0][0]:got[2][-1][1]] if got else ""
+        if got:
+            when = " ".join(rest[a:b] for a, b in sorted(got[2]))
+        return Intent("set_reminder", text, extra={"when": when})
+    # ---- memory
+    m = re.fullmatch(r"(?:call me|my name is|you can call me|i'?m called|my name's)\s+([a-z][a-z' .-]{0,30})", t)
+    if m and len(m.group(1).split()) <= 3:
+        name = " ".join(w.capitalize() for w in m.group(1).split())
+        return Intent("remember", name, extra={"kind": "name"})
+    if re.fullmatch(r"what(?:'s| is) my name|who am i|do you know my name|do you know who i am", t):
+        return Intent("recall", "name")
+    if re.fullmatch(r"what do you (?:remember|know)(?: about me)?|what have i told you(?: about me)?|"
+                    r"what(?:'s| is) in your memory|show (?:me )?(?:your|my) memor(?:y|ies)|what do you know", t):
+        return Intent("recall", "")
+    m = re.fullmatch(r"do you remember (?:that |when |what |about )?(.+)", t)
+    if m:
+        return Intent("recall", m.group(1))
+    m = re.fullmatch(r"(?:please )?(?:remember|don'?t forget|keep in mind|note|make a note|memori[sz]e)(?: that)?\s+(.+)", t)
+    if m and not m.group(1).startswith("to "):
+        return Intent("remember", m.group(1))
+    m = re.fullmatch(r"forget (?:that |about |what i said about )?(.+)", t)
+    if m and m.group(1) not in ("it", "that", "this"):
+        return Intent("forget_memory", m.group(1))
+    return None
+
+
+SCREEN_PATTERNS = [
+    r"(?:what(?:'s| is) on|look at|check|read|describe|scan|see|analy[sz]e|view) (?:my |the |this )?screen.*",
+    r"(?:can you |do you )?see (?:my |the |this )?screen.*",
+    r"what (?:am i|are we) looking at.*",
+    r"what do you see.*",
+    r"(?:what(?:'s| is| does)) (?:this|that|the|my) (?:error|message|warning|popup|pop up|window|code|bug|problem|"
+    r"thing|chart|graph|picture|image|page|question|equation|word|diagram)\b.*",
+    r"(?:explain|summari[sz]e|read|translate|describe|solve|fix|help me (?:with|understand)|answer) (?:this|that|"
+    r"what(?:'s| is) on (?:my |the )?screen|the (?:page|window|error|question|text) (?:on (?:my |the )?screen|here))\b.*",
+    r"(?:explain|summari[sz]e|read|translate|describe) (?:this|the) (?:page|window|error|text|message|question|"
+    r"article|email|document|screen|code|chart|graph)\b.*",
+    r"help me with (?:this|what'?s on (?:my |the )?screen)\b.*",
+    r"what(?:'s| is) (?:this|that)(?: on (?:my |the )?screen)?",
+    r"(?:is there|do you see) (?:a |an |any )?.+ on (?:my |the )?screen.*",
+]
+SCREEN_RE = re.compile("|".join(f"(?:{p})" for p in SCREEN_PATTERNS))
+
+
+def _screen_intent(t: str) -> Intent | None:
+    if not SCREEN_RE.fullmatch(t):
+        return None
+    whole = bool(re.search(r"\b(whole|entire|full|all) screen|screens\b|both (?:monitors|screens)", t))
+    return Intent("look_at_screen", t, extra={"target": "screen" if whole else "window"})
+
+
+def _info_intent(t: str) -> Intent | None:
+    """Weather and what's playing."""
+    if re.fullmatch(r"(?:what(?:'s| is)|who(?:'s| is)) (?:this|that|playing|the song|this song|that song)(?: song| track)?"
+                    r"(?: playing)?(?: right now| now)?|what song is (?:this|that|playing)|who sings (?:this|that)(?: song)?|"
+                    r"what(?:'s| is) (?:currently )?playing(?: right now| now)?|name (?:of )?(?:this|that) song|"
+                    r"what am i listening to", t):
+        return Intent("now_playing")
+    if re.search(r"\b(weather|forecast|temperature|rain|raining|snow|snowing|umbrella|jacket|sunny|cold|hot|warm)\b", t) and \
+            re.match(r"(?:what(?:'s| is| will)|how(?:'s| is)|will it|is it|do i need|should i (?:bring|wear|take)|"
+                     r"weather|forecast|tell me the|check the|show me the|what'?s the|how cold|how hot|how warm|"
+                     r"is there|any)\b", t):
+        if re.search(r"\b(on|in) (my )?(screen|page)\b", t):
+            return None
+        day = "tomorrow" if "tomorrow" in t else "week" if re.search(r"\b(week|weekend|next few days)\b", t) else "today"
+        m = re.search(r"\b(?:in|for|at) ([a-z][a-z .'-]{1,40}?)(?: (?:today|tomorrow|this week|right now|now|tonight|"
+                      r"this weekend))?$", t)
+        place = m.group(1).strip() if m and m.group(1) not in ("the morning", "the afternoon", "the evening",
+                                                                "the week", "my area", "here") else ""
+        return Intent("weather", place, extra={"day": day})
+    return None
+
+
 def _play_intent(service: str, what: str, account) -> Intent:
     svc = re.sub(r"\s+", " ", service.replace("+", " plus")).strip()
     what = what.strip()
@@ -290,8 +432,10 @@ VIDEO = [
 ]
 SPOTIFY_BUTTONS = [
     (r"(?:like|save|heart) (?:this|the|that) (?:song|track)|add (?:this|the) (?:song )?to my liked songs|i like this song", "like"),
-    (r"(?:turn off|disable|stop) shuffl(?:e|ing)|shuffle off|no shuffle", "shuffle_off"),
-    (r"(?:turn on |enable |toggle )?shuffle(?: on| mode)?|shuffle (?:it|this|the songs)", "shuffle_on"),
+    (r"(?:turn off|disable|stop) shuffl(?:e|ing)|shuffle off|no shuffle|(?:take|turn) (?:spotify|it) off shuffle", "shuffle_off"),
+    (r"(?:turn on |enable |toggle )?shuffle(?: on| mode)?|shuffle (?:it|this|the songs|spotify|my music|the music)|"
+     r"put (?:spotify|it|this|the music|my music|the playlist) on shuffle|put on shuffle|"
+     r"(?:turn|switch) (?:spotify|it) to shuffle|shuffle (?:play|mode on)", "shuffle_on"),
     (r"(?:turn off|disable|stop) repeat(?:ing)?|repeat off|no repeat", "repeat_off"),
     (r"repeat (?:this|the|that) (?:song|track|one)|put (?:this|it|the song) on repeat|loop (?:this|the) song", "repeat_one"),
     (r"(?:turn on |enable )?repeat(?: on| mode| (?:this|the) (?:playlist|album))?", "repeat_all"),

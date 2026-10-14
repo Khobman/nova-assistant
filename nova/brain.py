@@ -19,6 +19,8 @@ from typing import Protocol
 
 from . import actions
 from .catalog import AppCatalog
+from .memory import MemoryStore
+from .reminders import ReminderStore
 from .vocab import Vocabulary
 from .config import DEFAULT_CONFIG, base_dir, config_path, data_dir, save_config
 from .parser import MAX_INPUT, MEDIA_SITES, Intent, parse
@@ -78,6 +80,15 @@ class Task:
     sources: list = field(default_factory=list)
 
 
+def _original_case(original: str, lowered: str) -> str:
+    """The parser works in lowercase; memories and reminders keep the capitals you used ("Aisha", "Mom")."""
+    i = original.lower().find(lowered)
+    if i >= 0:
+        return original[i:i + len(lowered)]
+    words = {w.lower(): w for w in re.findall(r"[\w']+", original)}
+    return " ".join(words.get(w, w) for w in lowered.split(" "))
+
+
 # ------------------------------------------------------------------ assistant
 class Assistant:
     def __init__(self, cfg: dict, data_path: str | None = None, elevated: bool | None = None,
@@ -94,6 +105,8 @@ class Assistant:
         self.toolbox = default_toolbox()
         self.catalog = catalog if catalog is not None else AppCatalog()
         self.vocab = Vocabulary(os.path.join(self.data_path, "vocab.json"))
+        self.reminders = ReminderStore(os.path.join(self.data_path, "reminders.json"))
+        self.memory = MemoryStore(os.path.join(self.data_path, "memory.json"))
         self.last_voice: str | None = None          # what Nova last heard (for "I meant ...")
         self.browser = None             # Nova's own browser, started on first use
         self.desktop = None             # app control session
@@ -259,6 +272,19 @@ class Assistant:
         if intent.kind == "chat":
             return channel.say(self._chat(intent.target), kind="help" if intent.target == "help" else "reply")
 
+        if intent.kind == "recall" and intent.target == "name":
+            name = self.memory.user_name
+            return channel.say(f"You're {name}." if name else "You haven't told me your name yet. Say “call me …”.")
+        if intent.kind == "weather":
+            intent.extra["question"] = text
+        if intent.kind in ("remember", "set_reminder") and intent.target:
+            intent.target = _original_case(text, intent.target)
+        if not self._fill_missing(intent, channel):
+            return channel.say("Okay, never mind.", kind="info")
+        if intent.kind == "question":
+            hit = self.memory.answer(intent.target)
+            if hit:
+                return channel.say(f"You told me on {hit.when()}: “{hit.text}”.")
         if self._quick_files(intent, task, channel):
             return
         quick = self._quick_tool(intent)
@@ -267,6 +293,9 @@ class Assistant:
             res = self.execute_tool(name, args, task, channel)
             if res.ok:
                 self._learn_names(name, res.text)
+                if name == "spotify_play" and intent.extra.get("shuffle"):
+                    more = self.execute_tool("spotify_control", {"action": "shuffle_on"}, task, channel)
+                    res.text = res.text.rstrip() + (" Shuffle is on." if more.ok else f" ({more.text})")
             return channel.say(res.text, kind="reply" if res.ok else "info")
 
         if intent.kind == "unknown" and intent.target in self.quarantined_names:
@@ -287,6 +316,45 @@ class Assistant:
                                f"so I can handle more{hint}. Say 'help' to see what I can do.")
         return channel.say("Sorry, I didn't get that. Try 'open youtube on my personal account', or say 'help'. "
                            f"For bigger tasks I need the free AI brain{hint}.")
+
+    def _fill_missing(self, intent: Intent, channel: Channel) -> bool:
+        """'Set a timer' -> 'For how long?'. Returns False if you didn't answer."""
+        from . import reminders as R
+        k = intent.kind
+        if k == "set_timer" and not intent.target:
+            ans = channel.ask("For how long?")
+            if not ans or not R.parse_duration(ans.lower()):
+                return False
+            intent.target = ans
+        elif k == "set_reminder":
+            if not intent.target:
+                ans = channel.ask("What should I remind you about?")
+                if not ans:
+                    return False
+                intent.target = ans.strip()
+            if not intent.extra.get("when"):
+                ans = channel.ask("When should I remind you?")
+                if not ans or not R.parse_when(ans):
+                    return False
+                intent.extra["when"] = ans
+        elif k == "set_alarm" and not intent.target:
+            ans = channel.ask("What time should the alarm go off?")
+            if not ans:
+                return False
+            intent.target = ans
+        return True
+
+    def save_pref(self, section: str, key: str, value) -> None:
+        """Remember a harmless preference you gave (like your weather city) in config.json."""
+        if (section, key) not in (("weather", "city"), ("weather", "units"), ("voice", "voice"), ("voice", "speed"),
+                                  ("voice", "engine"), ("voice", "follow_up"), ("voice", "barge_in"),
+                                  ("voice", "hotkey"), ("voice", "speech_model"), ("voice", "speak_replies"),
+                                  ("voice", "hands_free"), ("ui", "start_with_windows"), ("ui", "close_to_tray"),
+                                  ("ai", "vision_model")):
+            raise ValueError(f"{section}.{key} can't be changed this way.")
+        self.cfg.setdefault(section, {})[key] = value
+        self.raw_cfg.setdefault(section, {})[key] = value
+        save_config(self.raw_cfg, self.cfg_path)
 
     def _correction(self, meant: str, channel: Channel, task: Task) -> None:
         """'I meant Spotify' - redo the last voice command with the right words and remember the fix."""
@@ -334,6 +402,18 @@ class Assistant:
             "media_site": ("browser_open", {"url": MEDIA_SITES.get(t, "")}),
             "undo": ("undo_last_change", {}),
             "open_folder": ("open_folder", {"path": t}),
+            "set_timer": ("set_timer", {"duration": t, "label": intent.extra.get("label", "")}),
+            "set_reminder": ("set_reminder", {"when": intent.extra.get("when", ""), "text": t}),
+            "set_alarm": ("set_alarm", {"time": t}),
+            "list_reminders": ("list_reminders", {"kind": t}),
+            "cancel_reminder": ("cancel_reminder", {"which": t, "kind": intent.extra.get("kind", "")}),
+            "remember": ("remember", {"fact": t, "_kind": intent.extra.get("kind", "fact")}),
+            "recall": ("recall", {"query": t}),
+            "forget_memory": ("forget_memory", {"what": t}),
+            "look_at_screen": ("look_at_screen", {"question": t, "target": intent.extra.get("target", "window")}),
+            "weather": ("weather", {"place": t, "day": intent.extra.get("day", "today"),
+                                    "_question": intent.extra.get("question", "")}),
+            "now_playing": ("now_playing", {}),
         }.get(k)
 
     def _quick_files(self, intent: Intent, task: Task, channel: Channel) -> bool:
@@ -456,6 +536,7 @@ class Assistant:
                       cancel=task.cancel, channel=channel, catalog=self.catalog, task=task)
         ctx.browser = self.browser_session
         ctx.desktop = self.desktop_session
+        ctx.reminders, ctx.memory, ctx.save_pref = self.reminders, self.memory, self.save_pref
         ctx.sources = task.sources      # source numbers stay consistent across a whole task
         return ctx
 
@@ -497,7 +578,8 @@ class Assistant:
     def _chat(self, topic: str) -> str:
         name = self.cfg.get("assistant_name", "Nova")
         if topic == "greeting":
-            return f"Hey! I'm {name}. What can I do for you?"
+            who = self.memory.user_name
+            return f"Hey{' ' + who if who else ''}! What can I do for you?"
         if topic == "time":
             return "It's " + datetime.datetime.now().strftime("%I:%M %p").lstrip("0") + "."
         if topic == "date":

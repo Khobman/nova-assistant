@@ -1,4 +1,4 @@
-# Nova Security Design (v0.5)
+# Nova Security Design (v0.6)
 
 This file explains what Nova protects against, how, and what it does **not**
 protect against. Read it before adding features: every new feature must follow
@@ -158,10 +158,37 @@ Learned corrections are text-for-text swaps on what Nova heard. A correction can
 you didn't say (delete, send, buy, install, password, run ...), entries are capped in length and number,
 and a tampered `vocab.json` is filtered on load. Risky actions still need your OK or click as always.
 
-### 6e. Speech models — T19
+### 6d4. Timers, reminders and memory (v0.6)
+Reminders only show and say their text - they can never run a command later. Setting one from a task that
+has read a web page or the screen is MEDIUM (you see the text first), so a page can't plant convincing
+"reminders". Memories can only come straight from you: the `remember` tool refuses in a tainted task,
+passwords / card numbers / codes are refused, and text that looks like rules for Nova ("always allow...",
+"ignore your instructions") is refused. Memories reach the AI as quoted facts, never as instructions.
+Hand-edited `reminders.json` / `memory.json` entries are re-validated on load.
+
+### 6d5. Screen reading (v0.6)
+Only when you ask. The screenshot is kept in memory, shown to you as a thumbnail, and sent only to the
+vision model in Ollama on this PC (the same local-only address rule as the AI brain). Password managers,
+Windows Security and sign-in windows are never captured. The answer is treated like web text (untrusted):
+anything Nova changes afterwards in that task asks first.
+
+### 6d6. Talk shortcut, tray, start with Windows (v0.6)
+The shortcut uses Windows' RegisterHotKey for one key combination - no keyboard hook, so Nova can't see
+other keys. Start with Windows writes one entry (Nova's own .exe with `--tray`) to your user's Run list,
+only when you switch it on in Settings. Weather uses Open-Meteo's two fixed addresses and sends only the
+city name.
+
+### 6d7. Clean program launches (v0.6)
+The packaged app tells Windows to load DLLs from its own folder, and Windows hands that setting to every
+program it starts. Every launch (apps, Chrome, Spotify, Ollama, Nova's browser driver, files and links) goes
+through `nova/proc.py: clean_launch()`, which switches it off for that moment - so other programs never load
+Nova's copies of system libraries. A test fails if any launch skips it.
+
+### 6e. Speech models and the natural voice — T19
 Every Whisper file is pinned to a SHA-256 fingerprint and exact size in the code, from a pinned repository
 revision; any mismatch is deleted. Hosts are limited to Hugging Face and its CDN (*.hf.co), re-checked on
-every redirect. Installs are atomic. Listening is fully offline.
+every redirect. Installs are atomic. Listening is fully offline. The Kokoro voice files are pinned the same
+way (exact size + SHA-256) and may only come from GitHub's release servers.
 
 ### 7. Links, apps, browser — T2, T4, T5, T10 (from v0.2)
 Lookalike detection, 90 banned system/scripting tools, no shells, `--` before
@@ -176,8 +203,9 @@ defaults, never at whatever the file says. Values are type-checked and clamped
 (30 actions/min max, 25 steps/task max).
 
 ### 9. Voice — T6
-"Hey Nova" detection runs offline (Vosk). The mic is ignored while Nova
-speaks. Spoken "yes" doesn't count for voice-initiated or tainted MEDIUM
+"Hey Nova" detection runs offline (Vosk). While Nova speaks, only "stop" / "Nova, ..." is listened for,
+and what's heard is compared with what Nova is saying so it can't trigger itself. Follow-up listening
+(no wake word for a few seconds after a spoken answer) ignores chatter that isn't a request. Spoken "yes" doesn't count for voice-initiated or tainted MEDIUM
 actions; HIGH always needs a click. "Nova stop" / "stop" cancels a task.
 
 ### 10. Limits, kill switch, admin lock, single instance — T7, T8

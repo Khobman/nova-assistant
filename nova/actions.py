@@ -10,6 +10,7 @@ import sys
 import webbrowser
 
 from .security import validators
+from .proc import clean_launch
 
 
 class ActionError(Exception):
@@ -47,9 +48,11 @@ def open_url(url: str, cfg: dict, account: str | None) -> str:
                               "on this PC. Pick the right one in Help → Setup → Your accounts")
     if browser:
         args = [browser] + ([f"--profile-directory={profile}"] if profile else []) + ["--", url]
-        subprocess.Popen(args, close_fds=True)
+        with clean_launch():
+            subprocess.Popen(args, close_fds=True)
         return f"Opened in your {account} profile." if profile else "Opened in Chrome."
-    webbrowser.open(url, new=2)
+    with clean_launch():
+        webbrowser.open(url, new=2)
     return "Opened in your default browser." + (" (Chrome wasn't found, so I couldn't pick the account.)" if profile else "")
 
 
@@ -63,23 +66,28 @@ def open_app(name: str, cfg: dict) -> str:
         from .media.spotify import spotify_exe
         exe = spotify_exe()
         if exe:     # open it with accessibility on, so "play ..." can press its buttons right away
-            subprocess.Popen([exe, "--force-renderer-accessibility"], close_fds=True)
+            with clean_launch():
+                subprocess.Popen([exe, "--force-renderer-accessibility"], close_fds=True)
             return f"Opening {name}."
     try:
         if len(launch) > 2 and launch[1] == ":" and launch[2] in "\\/":
-            subprocess.Popen([launch], cwd=os.path.dirname(launch), close_fds=True)
+            with clean_launch():
+                subprocess.Popen([launch], cwd=os.path.dirname(launch), close_fds=True)
         elif launch.lower().endswith(".exe"):
             # Windows built-in: only run the real copy from the Windows folder.
             windir = os.environ.get("SystemRoot") or os.environ.get("WINDIR") or r"C:\Windows"
             for folder in (os.path.join(windir, "System32"), windir):
                 real = os.path.join(folder, launch)
                 if os.path.isfile(real):
-                    subprocess.Popen([real], cwd=folder, close_fds=True)
+                    with clean_launch():
+                        subprocess.Popen([real], cwd=folder, close_fds=True)
                     break
             else:
-                os.startfile(launch, cwd=windir)  # type: ignore[attr-defined]
+                with clean_launch():
+                    os.startfile(launch, cwd=windir)  # type: ignore[attr-defined]
         else:
-            os.startfile(launch)  # type: ignore[attr-defined]  # app links like spotify:
+            with clean_launch():
+                os.startfile(launch)  # type: ignore[attr-defined]  # app links like spotify:
         return f"Opening {name}."
     except OSError:
         return f"I couldn't start {name}. Is it installed?"

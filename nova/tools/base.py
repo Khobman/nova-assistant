@@ -72,6 +72,9 @@ class Context:
     browser: Any = None                         # Nova's browser (BrowserSession)
     desktop: Any = None                         # app control (DesktopSession)
     task: Any = None
+    reminders: Any = None                       # ReminderStore
+    memory: Any = None                          # MemoryStore
+    save_pref: Any = None                       # save a harmless preference (e.g. weather city)
 
     def add_source(self, title: str, url: str) -> Source:
         for s in self.sources:

@@ -1,11 +1,12 @@
-# Nova — Personal Desktop Assistant (v0.5)
+# Nova — Personal Desktop Assistant (v0.6)
 
 A Windows assistant you can type to or talk to hands-free. It opens any app on
 your PC, searches inside apps and sites, navigates websites, presses buttons
 inside apps, researches questions with sources, manages your files, and
 carries out multi-step tasks — telling you what it's doing and asking before
-anything risky. **Everything is free and runs on your PC**: the AI brain
-(Ollama) and the speech recognition (Whisper) are both offline.
+anything risky. It sets timers, reminders and alarms, remembers what you tell it, looks at your screen when
+you ask, and talks back in a natural voice. **Everything is free and runs on your PC**: the AI brain and
+screen reading (Ollama), speech recognition (Whisper) and the voice (Kokoro) are all offline.
 
 Press **F1** (or **Help**) in the app for the full guide.
 
@@ -13,6 +14,11 @@ Press **F1** (or **Help**) in the app for the full guide.
 
 | | Say or type | Needs the AI brain? |
 |---|---|---|
+| Look at your screen | "what does this error mean?", "summarize this page", "explain this question" | Needs the free screen model |
+| Timers, reminders, alarms | "pizza timer for 12 minutes", "remind me to call mom in 20 minutes", "wake me up at 7", "how much time is left" | No |
+| Memory | "remember that my math test is on Friday", "call me Khub", "when is my math test?", "what do you remember about me" | No |
+| Weather | "what's the weather", "will it rain tomorrow", "do I need a jacket" | No |
+| What's playing | "what song is this?" | No |
 | Spotify: songs, artists, albums, playlists | "play God's Plan by Drake", "play Kendrick Lamar", "play my liked songs", "play my Current playlist" | No |
 | Spotify buttons | "like this song", "turn on shuffle", "repeat this song" | No |
 | YouTube without links | "play how black holes form on YouTube", "play the second video", "the one by Veritasium" | No |
@@ -37,24 +43,35 @@ Press **F1** (or **Help**) in the app for the full guide.
 
 `run_dev.bat` runs Nova from source; `run_tests.bat` runs the tests. Don't run Nova "as administrator" — it locks itself.
 
-## One-time setup (all in Nova: ⋯ menu → Setup)
+## One-time setup (Settings, top right)
 
-1. **Your accounts** — pick which Chrome profile is School and which is Personal.
-2. **AI brain** — install [Ollama](https://ollama.com), then in Command Prompt: `ollama pull qwen2.5:7b`. Click *Check again*.
-
-   | Model | Your PC | |
-   |---|---|---|
-   | `qwen2.5:3b` | 8 GB RAM | fastest |
-   | `qwen2.5:7b` | 16 GB RAM | default |
-   | `qwen2.5:14b` | 32 GB RAM or gaming GPU | smartest |
-3. **Voice** — click *Download voice* (about 530 MB once: a tiny "Nova" listener + Whisper small).
-   Choose *Fast* (150 MB) instead if your PC is older.
+1. **Accounts** — pick which Chrome profile is School and which is Personal.
+2. **AI brain** — install [Ollama](https://ollama.com), then click *Install model* (qwen2.5:7b, about 4.7 GB).
+   Nova starts Ollama by itself if it isn't running.
+3. **Listening** — click *Download* (about 530 MB once: a tiny "Nova" listener + Whisper).
+4. **Voice** — click *Download natural voice* (197 MB), then pick a voice. ▶ Listen previews each one.
+5. **Screen** — click *Install* (qwen3-vl:4b-instruct, about 3.3 GB) so Nova can look at your screen.
 
 ## Talking to Nova
 
-- **Push to talk:** the mic button or **Ctrl+Space**, then speak.
+- **Talk shortcut:** press **Ctrl+Alt+Space** in any app and speak — no "Nova" needed. Change it in Settings → Listening.
 - **Hands-free:** switch it on at the top and start with **"Nova, …"** in one breath ("Nova, open YouTube").
-  What Nova heard appears under the star, so you can see if it misheard. "Nova, stop" cancels.
+- **Keep talking:** after Nova answers something you said, keep going for a few seconds without "Nova".
+- **Interrupt:** "Nova, stop" cuts Nova off mid-sentence; "Nova, …" asks something else.
+- In the window: the mic button or **Ctrl+Space**. What Nova heard appears under the star.
+
+## Timers, reminders and alarms
+
+They go off with a chime and a card in the corner of your screen (say "stop" or "snooze", or click). Closing
+the window keeps Nova running by the clock (tray), so they still go off; anything missed while Nova was
+closed is shown when it starts. Settings → Startup can start Nova with Windows. Reminders only show and say
+their text — they never run commands.
+
+## Your screen
+
+"What's on my screen?" takes a screenshot of the window you're using (not Nova's) and the vision model in
+Ollama on your PC answers. Nothing is saved or uploaded; password managers and sign-in windows are never
+captured. Say "the whole screen" to include everything.
 
 ## Fixing what Nova hears
 
@@ -78,6 +95,7 @@ Nova never types passwords. Say "open youtube on my personal account" to use you
 ## Where your stuff lives
 
 `%APPDATA%\Nova`: `config.json` (settings), `trust.json` (what you approved), `undo.json`,
+`reminders.json`, `memory.json` (Settings → Memory shows and deletes it),
 `logs\activity.log` (⋯ → Activity log checks it hasn't been tampered with), `models\` (speech models),
 `browser\` (Nova's browser profile).
 
@@ -109,9 +127,11 @@ nova/media/             Spotify, YouTube, Netflix control + result matching ; no
 nova/agent/             local AI (Ollama) + multi-step task loop
 nova/tools/             every ability: apps, search, browse, desktop, web, files, talk
 nova/security/          tiers, guard, validators, file sandbox, safe web, integrity, audit
-nova/voice/             Whisper speech-to-text, "Nova" listener, sentence detection, downloads
-nova/gui/               main window, the star, Help guide, dialogs
-tests/                  366 tests incl. a real browser and prompt-injection attacks
+nova/voice/             Whisper speech-to-text, Kokoro voice, "Nova" listener, sentence detection, downloads
+nova/reminders.py       timers/reminders/alarms + time phrases ; nova/memory.py  what you asked Nova to remember
+nova/screen.py          screenshots ; nova/agent/vision.py  the local screen model ; nova/hotkey.py  talk shortcut
+nova/gui/               main window, the star, Settings, alert cards, tray, Help guide, dialogs
+tests/                  430+ tests incl. a real browser and prompt-injection attacks
 ```
 
 ## Version history
@@ -120,9 +140,7 @@ Every version is saved at **github.com/Khobman/nova-assistant/commits/main**.
 
 ## Roadmap
 
-1. **In-app settings screen** (no more editing the settings file).
-2. **Routines** — "school mode" opens Classroom + Docs + a focus playlist.
-3. **Reminders, timers, calendar.**
-4. **System tray + global hotkey.**
-5. **Natural voices** (Piper) and a custom wake word.
-6. **GPU speech** for even faster replies; **installer** and **code signing**.
+1. **Routines** — "gaming mode", "study mode", "goodnight", and your own.
+2. **Google Classroom and Calendar** — "what's due this week?", heads-up the night before.
+3. **Morning brief**, phone control, Razer Chroma lighting, smart file search.
+4. **Installer**, auto-update and code signing.

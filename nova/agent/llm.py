@@ -132,10 +132,12 @@ def start_ollama() -> bool:
         _last_start = time.monotonic()
         import subprocess
         args = [exe] if exe.endswith("ollama app.exe") else [exe, "serve"]
+        from ..proc import clean_launch
         try:
-            subprocess.Popen(args, cwd=os.path.dirname(exe), close_fds=True,
-                             creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0)
-                             | getattr(subprocess, "DETACHED_PROCESS", 0))
+            with clean_launch():              # Ollama must not inherit Nova's private DLL folder
+                subprocess.Popen(args, cwd=os.path.dirname(exe), close_fds=True,
+                                 creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0)
+                                 | getattr(subprocess, "DETACHED_PROCESS", 0))
         except OSError:
             return False
     return True
