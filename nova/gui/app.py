@@ -599,16 +599,38 @@ class NovaApp(ctk.CTk):
             self.status.configure(text="Ready", text_color=T.MUTED)
 
     def check_ai(self):
+        if getattr(self, "_ai_checking", False):
+            return
+        self._ai_checking = True
+        if not getattr(self, "ai_ready", False):
+            self.ai_label.configure(text="AI brain: starting…", text_color=T.MUTED)
+
         def work():
-            ok, msg = self.brain.ai_status()
+            try:
+                ok, msg = self.brain.ai_status()     # starts Ollama if it's installed but not running
+            finally:
+                self._ai_checking = False
             self.after(0, lambda: self.set_ai_status(ok, msg))
         threading.Thread(target=work, daemon=True).start()
 
     def set_ai_status(self, ok, msg):
         self.ai_ready, self.ai_message = ok, msg
         model = self.brain.cfg["ai"].get("model", "")
-        self.ai_label.configure(text=f"AI brain: {model}" if ok else "AI brain: not set up",
-                                text_color=T.OK if ok else T.WARN)
+        if ok:
+            label = f"AI brain: {model}"
+        elif "turned off" in msg:
+            label = "AI brain: off"
+        elif "isn't downloaded" in msg:
+            label = "AI brain: model missing"
+        elif "installed but" in msg:
+            label = "AI brain: Ollama not running"
+        else:
+            label = "AI brain: not set up"
+        self.ai_label.configure(text=label, text_color=T.OK if ok else T.WARN)
+        # Keep an eye on it: Ollama may still be starting with Windows, or get quit/reopened later.
+        if getattr(self, "_ai_recheck", None):
+            self.after_cancel(self._ai_recheck)
+        self._ai_recheck = self.after(30_000 if not ok else 300_000, self.check_ai)
         self.voice_label.configure(text="Voice: ready" if self.voice_ready else "Voice: not set up",
                                    text_color=T.OK if self.voice_ready else T.WARN)
 

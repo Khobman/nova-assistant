@@ -30,7 +30,9 @@ def no_real_side_effects(monkeypatch):
     """Tests must never open apps, Settings pages, folders or press keys on the PC running them
     (build.bat runs these tests on your own computer)."""
     import nova.actions
+    import nova.agent.llm
     import nova.catalog
+    monkeypatch.setattr(nova.agent.llm, "start_ollama", lambda: False)
     import nova.tools.files
     import nova.tools.search
     import nova.winctl

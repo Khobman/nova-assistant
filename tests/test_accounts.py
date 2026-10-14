@@ -108,3 +108,43 @@ def test_just_nova_is_enough(heard, cmd):
 
 def test_no_wake_word_no_command():
     assert split_wake("open spotify")[0] is False
+
+
+def test_ai_status_starts_installed_ollama(monkeypatch):
+    """Ollama installed but not running -> Nova starts it once and waits for it."""
+    from nova.agent import llm as L
+
+    class Client:
+        calls = 0
+
+        def get(self, url, timeout=None):
+            Client.calls += 1
+            if Client.calls < 3:
+                raise ConnectionError("not up yet")
+
+            class R:
+                def raise_for_status(self):
+                    pass
+
+                def json(self):
+                    return {"models": [{"name": "qwen2.5:7b"}]}
+            return R()
+
+    started = []
+    monkeypatch.setattr(L, "ollama_exe", lambda: "C:/x/ollama app.exe")
+    monkeypatch.setattr(L, "start_ollama", lambda: started.append(1) or True)
+    monkeypatch.setattr(L.time, "sleep", lambda s: None)
+    ok, msg = L.OllamaLLM(client=Client()).status()
+    assert ok and started == [1]
+
+
+def test_ai_status_not_installed(monkeypatch):
+    from nova.agent import llm as L
+
+    class Client:
+        def get(self, url, timeout=None):
+            raise ConnectionError
+
+    monkeypatch.setattr(L, "ollama_exe", lambda: None)
+    ok, msg = L.OllamaLLM(client=Client()).status()
+    assert not ok and "isn't installed" in msg

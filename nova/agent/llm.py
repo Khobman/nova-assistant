@@ -7,7 +7,11 @@ be sent off to some server by a tampered setting.
 """
 from __future__ import annotations
 import json
+import os
 import re
+import sys
+import threading
+import time
 import uuid
 from dataclasses import dataclass, field
 from urllib.parse import urlparse
@@ -49,14 +53,30 @@ class OllamaLLM:
             self._client = httpx.Client(timeout=self.timeout, trust_env=False)
         return self._client
 
-    def status(self) -> tuple[bool, str]:
-        """(ready, message) - checks Ollama is running and the model is downloaded."""
+    def _names(self) -> list[str] | None:
         try:
-            r = self.client.get(f"{self.url}/api/tags", timeout=3)
+            r = self.client.get(f"{self.url}/api/tags", timeout=5)
             r.raise_for_status()
-            names = [m.get("name", "") for m in r.json().get("models", [])]
+            return [m.get("name", "") for m in r.json().get("models", [])]
         except Exception:
-            return False, "Ollama isn't running. Install it from ollama.com, then open it."
+            return None
+
+    def status(self, autostart: bool = True) -> tuple[bool, str]:
+        """(ready, message) - checks Ollama is running and the model is downloaded.
+
+        If Ollama is installed but not running (it didn't start with Windows, or it was quit from the tray),
+        Nova starts it - the same as clicking Ollama in the Start menu - and waits for it to come up.
+        """
+        names = self._names()
+        if names is None and autostart and start_ollama():
+            deadline = time.monotonic() + 40          # first start finds the graphics card, ~10-20 s
+            while names is None and time.monotonic() < deadline:
+                time.sleep(1.5)
+                names = self._names()
+        if names is None:
+            if ollama_exe():
+                return False, "Ollama is installed but isn't answering. Open Ollama from the Start menu, then try again."
+            return False, "Ollama isn't installed. Get it free from ollama.com, then open it."
         if self.model not in names and not (":" not in self.model and f"{self.model}:latest" in names):
             return False, f"The model '{self.model}' isn't downloaded yet. Run:  ollama pull {self.model}"
         return True, f"AI ready ({self.model}, running on this PC)."
@@ -81,6 +101,44 @@ class OllamaLLM:
         except ValueError:
             raise LLMError("The AI sent back something I couldn't read.")
         return parse_message(msg)
+
+
+_START_LOCK = threading.Lock()
+_last_start = 0.0
+
+
+def ollama_exe() -> str | None:
+    """Ollama's own launcher from its standard install folder, or None. Only this fixed path is ever started."""
+    if sys.platform != "win32":
+        return None
+    base = os.path.join(os.environ.get("LOCALAPPDATA", ""), "Programs", "Ollama")
+    for name in ("ollama app.exe", "ollama.exe"):
+        p = os.path.join(base, name)
+        if os.path.isfile(p):
+            return p
+    return None
+
+
+def start_ollama() -> bool:
+    """Start the installed Ollama (at most once every 2 minutes). True if a start was attempted."""
+    global _last_start
+    exe = ollama_exe()
+    if not exe:
+        return False
+    with _START_LOCK:
+        since = time.monotonic() - _last_start
+        if since < 120:
+            return since < 45                # still starting -> wait for it; started and failed -> don't wait again
+        _last_start = time.monotonic()
+        import subprocess
+        args = [exe] if exe.endswith("ollama app.exe") else [exe, "serve"]
+        try:
+            subprocess.Popen(args, cwd=os.path.dirname(exe), close_fds=True,
+                             creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0)
+                             | getattr(subprocess, "DETACHED_PROCESS", 0))
+        except OSError:
+            return False
+    return True
 
 
 def parse_message(msg: dict) -> LLMReply:
