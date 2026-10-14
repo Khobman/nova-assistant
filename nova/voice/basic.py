@@ -31,6 +31,9 @@ class Speaker:
 
     def __init__(self, rate: int = 185, voice_index: int = 1):
         self.enabled = pyttsx3 is not None
+        self.neural = False
+        self.current_text = ""
+        self.error = None
         self.speaking = threading.Event()
         self._q: queue.Queue[str | None] = queue.Queue()
         self._rate, self._voice_index = rate, voice_index
@@ -54,6 +57,7 @@ class Speaker:
             if text is None:
                 break
             self.speaking.set()
+            self.current_text = text
             try:
                 engine.say(text)
                 engine.runAndWait()
@@ -61,9 +65,10 @@ class Speaker:
                 pass
             finally:
                 if self._q.empty():
+                    self.current_text = ""
                     self.speaking.clear()
 
-    def say(self, text: str):
+    def say(self, text: str, voice=None):
         t = speakable(text)
         if self.enabled and t:
             self.speaking.set()
@@ -78,6 +83,10 @@ class Speaker:
         except Exception:
             pass
         self.speaking.clear()
+
+    def preview(self, voice=None, name: str = "Nova"):
+        self.stop_talking()
+        self.say(f"Hi, I'm {name}. This is the built-in Windows voice.")
 
     def stop(self):
         self._q.put(None)

@@ -28,12 +28,27 @@ DEFAULT_CONFIG = {
         "listen_timeout": 6,
         "hands_free": False,            # listen for "Nova, ..." all the time (offline)
         "speech_model": "auto",         # auto = fast + double-check, small.en = accurate, base.en = fast
+        "engine": "natural",            # natural = Nova's own neural voice (if downloaded), windows = built-in voice
+        "voice": "george",              # natural voice: george, lewis, fable, emma, heart, nova, michael, onyx
+        "speed": 100,                   # natural voice speed in percent
+        "follow_up": True,              # after answering a spoken request, keep listening a few seconds (no "Nova")
+        "barge_in": True,               # "Nova, stop" / "Nova, ..." works while Nova is talking
+        "hotkey": "ctrl+alt+space",     # press anywhere in Windows to talk to Nova
     },
     # The free local AI brain (Ollama). Nothing is sent to any paid service.
     "ai": {
         "enabled": True,
         "ollama_url": "http://127.0.0.1:11434",   # must stay on this PC
         "model": "qwen2.5:7b",
+        "vision_model": "qwen3-vl:4b",            # for "what's on my screen" (also local, in Ollama)
+    },
+    "ui": {
+        "close_to_tray": True,          # the X button hides Nova in the tray, so timers and reminders keep working
+        "start_with_windows": False,    # start Nova (in the tray) when you sign in to Windows
+    },
+    "weather": {
+        "city": "",                     # asked the first time you ask about the weather
+        "units": "celsius",             # celsius | fahrenheit
     },
     # Folders Nova may manage files in, besides Downloads/Documents/Desktop/Pictures/Music/Videos.
     "files": {
@@ -84,6 +99,7 @@ LIMITS = {
     ("voice", "rate"): (80, 300),
     ("voice", "voice_index"): (0, 20),
     ("voice", "listen_timeout"): (2, 15),
+    ("voice", "speed"): (70, 140),
     ("safety", "max_actions_per_minute"): (1, 30),
     ("safety", "max_steps_per_task"): (3, 25),
 }
@@ -91,8 +107,14 @@ LIMITS = {
 # Text settings: allowed values or a pattern they must match.
 TEXT_RULES = {
     ("voice", "speech_model"): {"auto", "small.en", "base.en"},
+    ("voice", "engine"): {"natural", "windows"},
+    ("voice", "voice"): {"george", "lewis", "fable", "emma", "heart", "nova", "michael", "onyx"},
+    ("voice", "hotkey"): {"ctrl+alt+space", "ctrl+shift+space", "alt+n", "ctrl+alt+n", "win+alt+n", "off"},
     ("ai", "ollama_url"): re.compile(r"^http://(127\.0\.0\.1|localhost|\[::1\]):\d{2,5}$"),
     ("ai", "model"): re.compile(r"^[a-z0-9][a-z0-9._:/-]{0,63}$"),
+    ("ai", "vision_model"): re.compile(r"^[a-z0-9][a-z0-9._:/-]{0,63}$"),
+    ("weather", "city"): re.compile(r"^[\w .,'-]{0,60}$"),
+    ("weather", "units"): {"celsius", "fahrenheit"},
 }
 
 
@@ -142,7 +164,7 @@ def sanitize(raw: dict) -> tuple[dict, list[str]]:
     if isinstance(name, str) and 0 < len(name.strip()) <= 24 and name.strip().isprintable():
         cfg["assistant_name"] = name.strip()
 
-    for section in ("voice", "safety", "ai", "files"):
+    for section in ("voice", "safety", "ai", "files", "weather", "ui"):
         src = raw.get(section, {})
         if not isinstance(src, dict):
             warn.append(f"'{section}' settings were invalid; using defaults.")

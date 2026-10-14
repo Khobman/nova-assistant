@@ -224,6 +224,95 @@ def download_whisper(data_path: str, name: str = DEFAULT_WHISPER, progress=lambd
         shutil.rmtree(stage, ignore_errors=True)
 
 
+# ================================================================ Kokoro (Nova's natural voice)
+# An open, Apache-licensed neural voice (Kokoro-82M, ONNX export by the kokoro-onnx project). Runs on the CPU.
+KOKORO_DIR = "kokoro-v1.0"
+KOKORO_BASE = "https://github.com/thewh1teagle/kokoro-onnx/releases/download/model-files-v1.0/{file}"
+KOKORO_FILES = {
+    "kokoro-v1.0.fp16.onnx": (177464787, "c1610a859f3bdea01107e73e50100685af38fff88f5cd8e5c56df109ec880204"),
+    "voices-v1.0.bin": (28214398, "bca610b8308e8d99f32e6fe4197e7ec01679264efed0cac9140fe9c29f1fbf7d"),
+}
+KOKORO_MB = 197
+
+
+def check_github_release_source(url: str) -> bool:
+    """GitHub release files: github.com, which redirects to GitHub's own download servers."""
+    u = urlsplit(url)
+    host = (u.hostname or "").lower()
+    ok_host = host in ("github.com", "objects.githubusercontent.com", "release-assets.githubusercontent.com")
+    return u.scheme == "https" and ok_host and u.port in (None, 443) and not u.username and not u.password
+
+
+def kokoro_dir(data_path: str) -> str:
+    return os.path.join(data_path, "models", KOKORO_DIR)
+
+
+def kokoro_installed(data_path: str) -> bool:
+    d = kokoro_dir(data_path)
+    if not os.path.isfile(os.path.join(d, ".verified")):
+        return False
+    return all(os.path.isfile(os.path.join(d, f)) and os.path.getsize(os.path.join(d, f)) == size
+               for f, (size, _) in KOKORO_FILES.items())
+
+
+def download_pinned(files: dict, url_for, final_dir: str, source_ok, progress=lambda frac: None, cancel=None,
+                    what: str = "model") -> str:
+    """Download files with fixed sizes + SHA-256 fingerprints into final_dir (atomically). Raises RuntimeError."""
+    import httpx
+    parent = os.path.dirname(final_dir)
+    os.makedirs(parent, exist_ok=True)
+    stage = tempfile.mkdtemp(prefix=".dl-", dir=parent)
+    total = sum(size for size, _ in files.values())
+    done = 0
+
+    def hop_check(response):
+        if not source_ok(str(response.url)):
+            raise RuntimeError("The download was redirected somewhere unexpected, so I stopped.")
+
+    try:
+        with httpx.Client(follow_redirects=True, timeout=60, event_hooks={"response": [hop_check]}) as client:
+            for fname, (size, sha) in files.items():
+                url = url_for(fname)
+                if not source_ok(url):
+                    raise RuntimeError(f"The {what} link failed the safety check.")
+                h = hashlib.sha256()
+                got = 0
+                with open(os.path.join(stage, fname), "wb") as out, client.stream("GET", url) as r:
+                    if r.status_code != 200:
+                        raise RuntimeError(f"Download failed (error {r.status_code}).")
+                    for chunk in r.iter_bytes(1 << 20):
+                        if cancel is not None and cancel.is_set():
+                            raise RuntimeError("Download cancelled.")
+                        got += len(chunk)
+                        if got > size:
+                            raise RuntimeError(f"A {what} file was bigger than expected, so I stopped.")
+                        h.update(chunk)
+                        out.write(chunk)
+                        progress(min((done + got) / total, 1.0))
+                if got != size or h.hexdigest() != sha:
+                    raise RuntimeError(f"{fname} didn't match its safety fingerprint, so I deleted it.")
+                done += size
+        with open(os.path.join(stage, ".verified"), "w") as f:
+            f.write("ok")
+        if os.path.exists(final_dir):
+            shutil.rmtree(final_dir)
+        os.replace(stage, final_dir)
+        return final_dir
+    except RuntimeError:
+        raise
+    except Exception as e:
+        raise RuntimeError(f"Couldn't download the {what} ({type(e).__name__}). Check your internet.")
+    finally:
+        shutil.rmtree(stage, ignore_errors=True)
+
+
+def download_kokoro(data_path: str, progress=lambda frac: None, cancel=None) -> str:
+    if kokoro_installed(data_path):
+        return kokoro_dir(data_path)
+    return download_pinned(KOKORO_FILES, lambda f: KOKORO_BASE.format(file=f), kokoro_dir(data_path),
+                           check_github_release_source, progress, cancel, what="voice")
+
+
 def voice_ready(data_path: str, mode: str = "auto") -> bool:
     need = mode_models(mode)[0] if mode in SPEECH_MODES else mode
     return is_installed(data_path) and whisper_installed(data_path, need)
