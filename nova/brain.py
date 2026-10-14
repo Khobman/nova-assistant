@@ -293,6 +293,9 @@ class Assistant:
             res = self.execute_tool(name, args, task, channel)
             if res.ok:
                 self._learn_names(name, res.text)
+                if name == "spotify_play" and intent.extra.get("shuffle"):
+                    more = self.execute_tool("spotify_control", {"action": "shuffle_on"}, task, channel)
+                    res.text = res.text.rstrip() + (" Shuffle is on." if more.ok else f" ({more.text})")
             return channel.say(res.text, kind="reply" if res.ok else "info")
 
         if intent.kind == "unknown" and intent.target in self.quarantined_names:

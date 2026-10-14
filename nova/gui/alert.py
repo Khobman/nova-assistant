@@ -31,6 +31,7 @@ class AlertCard(ctk.CTkToplevel):
         self.configure(fg_color=KEY)
         self._chimes = 0
         self._alive = True
+        self.closed_by = "button"
 
         card = ctk.CTkFrame(self, fg_color=T.PANEL, corner_radius=18, border_width=1,
                             border_color=T.GOLD if reminder.kind != "reminder" else T.LINE)

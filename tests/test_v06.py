@@ -418,3 +418,11 @@ def test_every_launch_uses_a_clean_dll_path():
                     and not line.lstrip().startswith(("#", "\"", "'")):
                 window = "\n".join(lines[max(0, i - 3):i])
                 assert "clean_launch()" in window, f"{f.name}:{i + 1} launches a program without clean_launch()"
+
+
+def test_shuffle_phrasing(cfg):
+    assert parse("put spotify on shuffle", cfg).kind == "spotify_control"
+    i = parse("play my liked songs on shuffle", cfg)
+    assert (i.kind, i.target, i.extra.get("shuffle")) == ("spotify_play", "my liked songs", True)
+    assert parse("shuffle my liked songs", cfg).extra.get("shuffle") is True
+    assert not parse("play blinding lights", cfg).extra.get("shuffle")

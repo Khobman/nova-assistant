@@ -88,6 +88,14 @@ def resolve_name(name: str, cfg: dict, catalog=None, account: str | None = None,
 def parse(text: str, cfg: dict, source: str = "text", catalog=None) -> Intent:
     intent = _parse(text[:MAX_INPUT] if isinstance(text, str) else "", cfg, catalog)
     intent.source = source
+    if intent.kind == "spotify_play":
+        # "play my liked songs on shuffle" / "shuffle my chill playlist" -> play it, then shuffle on
+        m = re.search(r"\s+(?:on shuffle|shuffled|in shuffle(?: mode)?|with shuffle(?: on)?)$", intent.target)
+        if m:
+            intent.target = intent.target[:m.start()].strip()
+            intent.extra["shuffle"] = True
+        elif re.match(r"\s*(?:(?:hey |ok |okay )?nova[, ]+)?shuffle\b", (text or "").lower()):
+            intent.extra["shuffle"] = True
     return intent
 
 
@@ -424,8 +432,10 @@ VIDEO = [
 ]
 SPOTIFY_BUTTONS = [
     (r"(?:like|save|heart) (?:this|the|that) (?:song|track)|add (?:this|the) (?:song )?to my liked songs|i like this song", "like"),
-    (r"(?:turn off|disable|stop) shuffl(?:e|ing)|shuffle off|no shuffle", "shuffle_off"),
-    (r"(?:turn on |enable |toggle )?shuffle(?: on| mode)?|shuffle (?:it|this|the songs)", "shuffle_on"),
+    (r"(?:turn off|disable|stop) shuffl(?:e|ing)|shuffle off|no shuffle|(?:take|turn) (?:spotify|it) off shuffle", "shuffle_off"),
+    (r"(?:turn on |enable |toggle )?shuffle(?: on| mode)?|shuffle (?:it|this|the songs|spotify|my music|the music)|"
+     r"put (?:spotify|it|this|the music|my music|the playlist) on shuffle|put on shuffle|"
+     r"(?:turn|switch) (?:spotify|it) to shuffle|shuffle (?:play|mode on)", "shuffle_on"),
     (r"(?:turn off|disable|stop) repeat(?:ing)?|repeat off|no repeat", "repeat_off"),
     (r"repeat (?:this|the|that) (?:song|track|one)|put (?:this|it|the song) on repeat|loop (?:this|the) song", "repeat_one"),
     (r"(?:turn on |enable )?repeat(?: on| mode| (?:this|the) (?:playlist|album))?", "repeat_all"),

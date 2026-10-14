@@ -128,6 +128,7 @@ class NovaApp(ctk.CTk):
         self._told_tray = False
         self._hidden = False
 
+        self._install_error_log()
         self.title(self.name)
         self.geometry("1100x780")
         self.minsize(780, 580)
@@ -165,6 +166,25 @@ class NovaApp(ctk.CTk):
         if start_hidden and self.tray and self.tray.ok:
             self.withdraw()
             self._hidden = True
+
+    def _install_error_log(self):
+        """The packaged app has no console, so unexpected errors go to logs\\errors.log (never shown as pop-ups)."""
+        import traceback
+        path = os.path.join(self.brain.data_path, "logs", "errors.log")
+
+        def write(kind, exc_type, exc, tb):
+            try:
+                os.makedirs(os.path.dirname(path), exist_ok=True)
+                if os.path.exists(path) and os.path.getsize(path) > 512_000:
+                    os.replace(path, path + ".old")
+                with open(path, "a", encoding="utf-8") as f:
+                    f.write(f"--- {dt.datetime.now():%Y-%m-%d %H:%M:%S} {kind} (v{VERSION})\n")
+                    f.write("".join(traceback.format_exception(exc_type, exc, tb)))
+            except OSError:
+                pass
+        self.report_callback_exception = lambda et, e, tb: write("window", et, e, tb)
+        threading.excepthook = lambda a: write(f"thread {getattr(a.thread, 'name', '')}", a.exc_type, a.exc_value,
+                                               a.exc_traceback)
 
     # ================================================================ layout
     def _build_topbar(self):
@@ -530,6 +550,7 @@ class NovaApp(ctk.CTk):
         self.speaker.stop_talking()
         self._followup_after_speech = False
         for a in list(self.alerts):
+            a.closed_by = "stop"
             a.done()
         if self.pending:
             self.answer_pending(False if self.pending["type"] == "confirm" else None, "button")
@@ -553,6 +574,8 @@ class NovaApp(ctk.CTk):
                 self._fire(r)
             if self._tick_n % 3 == 0:
                 self._poll_now_playing()
+            if self._tick_n in (3, 8, 20):              # the natural voice finishes loading a few seconds in
+                self.set_voice_label()
             flag = os.path.join(self.brain.data_path, "show.request")
             if os.path.exists(flag):                  # someone opened Nova.exe again
                 try:
@@ -567,6 +590,7 @@ class NovaApp(ctk.CTk):
     def _fire(self, r, missed: bool = False):
         """A timer/reminder/alarm went off: chime, show the card, say it."""
         self.brain.reminders.fired(r.id)
+        self.brain.audit.write("alert_shown", kind=r.kind, text=r.text, missed=missed)
         card = AlertCard(self, r, missed=missed, stack=len(self.alerts))
         self.alerts.append(card)
         from .alert import TITLES
@@ -574,13 +598,14 @@ class NovaApp(ctk.CTk):
         if self.voice_on.get() and not missed:
             self.after(900, lambda: self._speak(card.spoken()))
         if self.handsfree:
-            self.handsfree.expect_followup(90)             # "stop" / "snooze" without saying Nova
+            self.handsfree.expect_followup(90, conversational=True)   # only "stop" / "snooze" count (see below)
         self.refresh_pills()
 
     def alert_closed(self, card, snoozed: bool):
         if card in self.alerts:
             self.alerts.remove(card)
         r = card.r
+        self.brain.audit.write("alert_closed", kind=r.kind, snoozed=snoozed, via=getattr(card, "closed_by", "button"))
         if snoozed:
             self.brain.reminders.add(r.kind, time.time() + 300, r.text, duration=r.duration)
             self._bubble(f"Snoozed for 5 minutes: {card.message()}", kind="info")
@@ -593,10 +618,13 @@ class NovaApp(ctk.CTk):
         t = text.lower().strip(" .!,")
         t = t.removeprefix("nova ").removeprefix("hey nova ").strip(" ,")
         if "snooze" in t or t in ("five more minutes", "5 more minutes"):
+            self.alerts[-1].closed_by = f"said “{text}”"
             self.alerts[-1].snooze()
             return True
         if t in DISMISS:
+            self.alerts[-1].closed_by = f"said “{text}”"
             self.alerts[-1].done()
+            self._bubble(f"Done (you said “{text}”).", kind="info")
             return True
         return False
 
@@ -775,6 +803,9 @@ class NovaApp(ctk.CTk):
     def _accept_followup(self, text: str) -> bool:
         """In the follow-up window, only real requests count - not chatter in the room."""
         from ..parser import parse
+        if self.alerts:                  # while something is ringing, only "stop" / "snooze" and friends count
+            t = text.lower().strip(" .!,").removeprefix("nova ").strip(" ,")
+            return t in DISMISS or "snooze" in t
         words = text.split()
         if len(words) < 2 and text.lower().strip(" .!") not in ("stop", "pause", "next", "thanks", "louder", "quieter"):
             return False
@@ -883,6 +914,7 @@ class NovaApp(ctk.CTk):
 
     def hotkey_pressed(self):
         if self.alerts:
+            self.alerts[-1].closed_by = "shortcut"
             return self.alerts[-1].done()
         if self.speaker.speaking.is_set():
             self.speaker.stop_talking()
@@ -983,6 +1015,9 @@ class NovaApp(ctk.CTk):
         if getattr(self, "_ai_recheck", None):
             self.after_cancel(self._ai_recheck)
         self._ai_recheck = self.after(30_000 if not ok else 300_000, self.check_ai)
+        self.set_voice_label()
+
+    def set_voice_label(self):
         if not self.voice_ready:
             self.voice_label.configure(text="Voice: not set up", text_color=T.WARN)
         else:
