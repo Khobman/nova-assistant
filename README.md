@@ -50,7 +50,7 @@ Press **F1** (or **Help**) in the app for the full guide.
    Nova starts Ollama by itself if it isn't running.
 3. **Listening** — click *Download* (about 530 MB once: a tiny "Nova" listener + Whisper).
 4. **Voice** — click *Download natural voice* (197 MB), then pick a voice. ▶ Listen previews each one.
-5. **Screen** — click *Install* (qwen3-vl:4b, about 3.3 GB) so Nova can look at your screen.
+5. **Screen** — click *Install* (qwen3-vl:4b-instruct, about 3.3 GB) so Nova can look at your screen.
 
 ## Talking to Nova
 

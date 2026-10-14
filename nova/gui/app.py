@@ -552,6 +552,13 @@ class NovaApp(ctk.CTk):
                 self._fire(r)
             if self._tick_n % 3 == 0:
                 self._poll_now_playing()
+            flag = os.path.join(self.brain.data_path, "show.request")
+            if os.path.exists(flag):                  # someone opened Nova.exe again
+                try:
+                    os.remove(flag)
+                except OSError:
+                    pass
+                self.show_window()
             self.refresh_pills()
         finally:
             self.after(1000, self._tick)
@@ -1085,8 +1092,17 @@ class NovaApp(ctk.CTk):
 def run(start_hidden: bool = False):
     lock = SingleInstance(data_dir())
     if not lock.acquire():
-        tk.Tk().withdraw()
-        messagebox.showinfo("Nova", "Nova is already running - look for the star by the clock.")
+        # Nova is already running (maybe in the tray): ask it to show its window.
+        flag = os.path.join(data_dir(), "show.request")
+        try:
+            with open(flag, "w") as f:
+                f.write(str(time.time()))
+        except OSError:
+            pass
+        time.sleep(2.5)
+        if os.path.exists(flag):                 # the running copy didn't answer
+            tk.Tk().withdraw()
+            messagebox.showinfo("Nova", "Nova is already running - look for the star by the clock.")
         return
     try:
         cfg, warnings = load_config()

@@ -32,7 +32,7 @@ class LookAtScreen(Tool):
         ai = ctx.cfg.get("ai", {})
         if not ai.get("enabled", True):
             raise ToolError("The AI is turned off in settings, so I can't look at the screen.")
-        model = ai.get("vision_model") or "qwen3-vl:4b"
+        model = ai.get("vision_model") or "qwen3-vl:4b-instruct"
         try:
             eyes = OllamaVision(ai.get("ollama_url", "http://127.0.0.1:11434"), model)
         except LLMError as e:

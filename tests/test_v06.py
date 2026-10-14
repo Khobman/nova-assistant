@@ -209,7 +209,7 @@ def test_forget_everything_needs_ok(make_assistant):
 
 # ------------------------------------------------------------------ screen
 class FakeHTTP:
-    def __init__(self, names=("qwen3-vl:4b",), reply="It's a Python error: x is not defined."):
+    def __init__(self, names=("qwen3-vl:4b-instruct",), reply="It's a Python error: x is not defined."):
         self.names, self.reply, self.posts = names, reply, []
 
     def get(self, url, timeout=None):
@@ -241,7 +241,7 @@ class FakeHTTP:
 def test_vision_request_is_local_and_marks_text_as_data():
     from nova.agent.vision import OllamaVision
     http = FakeHTTP(reply="**Error:** NameError")
-    eyes = OllamaVision("http://127.0.0.1:11434", "qwen3-vl:4b", client=http)
+    eyes = OllamaVision("http://127.0.0.1:11434", "qwen3-vl:4b-instruct", client=http)
     assert eyes.installed()
     out = eyes.ask(b"\x89PNG", "what does this error mean", "cmd")
     body = http.posts[0]
@@ -396,10 +396,10 @@ def test_hotkey_combos():
 def test_config_v06_settings(tmp_path):
     from nova.config import sanitize
     cfg, warn = sanitize({"voice": {"voice": "lewis", "speed": 500, "hotkey": "ctrl+alt+delete", "engine": "evil"},
-                          "ai": {"vision_model": "qwen3-vl:8b"}, "weather": {"city": "Toronto", "units": "kelvin"},
+                          "ai": {"vision_model": "qwen3-vl:8b-instruct"}, "weather": {"city": "Toronto", "units": "kelvin"},
                           "ui": {"close_to_tray": False}})
     assert cfg["voice"]["voice"] == "lewis" and cfg["voice"]["speed"] == 140
     assert cfg["voice"]["hotkey"] == "ctrl+alt+space" and cfg["voice"]["engine"] == "natural"
-    assert cfg["ai"]["vision_model"] == "qwen3-vl:8b" and cfg["weather"]["units"] == "celsius"
+    assert cfg["ai"]["vision_model"] == "qwen3-vl:8b-instruct" and cfg["weather"]["units"] == "celsius"
     assert cfg["ui"]["close_to_tray"] is False and len(warn) >= 3
 

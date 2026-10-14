@@ -40,7 +40,7 @@ DEFAULT_CONFIG = {
         "enabled": True,
         "ollama_url": "http://127.0.0.1:11434",   # must stay on this PC
         "model": "qwen2.5:7b",
-        "vision_model": "qwen3-vl:4b",            # for "what's on my screen" (also local, in Ollama)
+        "vision_model": "qwen3-vl:4b-instruct",            # for "what's on my screen" (also local, in Ollama)
     },
     "ui": {
         "close_to_tray": True,          # the X button hides Nova in the tray, so timers and reminders keep working

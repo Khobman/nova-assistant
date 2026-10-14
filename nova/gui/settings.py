@@ -18,8 +18,8 @@ from .widgets import Toggle
 
 SECTIONS = ["Voice", "Listening", "Screen", "AI brain", "Reminders", "Memory", "Accounts", "Weather",
             "Nova's browser", "Startup"]
-VISION_MODELS = [("qwen3-vl:4b", "Quick", "3.3 GB, good for errors, pages and text"),
-                 ("qwen3-vl:8b", "Sharper", "6.1 GB, better with small text and charts, a bit slower")]
+VISION_MODELS = [("qwen3-vl:4b-instruct", "Quick", "3.3 GB, good for errors, pages and text"),
+                 ("qwen3-vl:8b-instruct", "Sharper", "6.1 GB, better with small text and charts, a bit slower")]
 AI_MODELS = [("qwen2.5:3b", "8 GB RAM", "Fastest, simplest"),
              ("qwen2.5:7b", "16 GB RAM or a gaming GPU", "Recommended"),
              ("qwen2.5:14b", "32 GB RAM or a big GPU", "Smartest, slower")]
@@ -372,7 +372,7 @@ class SettingsWindow(ctk.CTkToplevel):
                     "Nothing is saved or uploaded. Password managers and sign-in windows are never captured.")
         box = self._group(f)
         self.vis_status = self._status(box, "Checking…")
-        self.vis_var = ctk.StringVar(value=ai.get("vision_model", "qwen3-vl:4b"))
+        self.vis_var = ctk.StringVar(value=ai.get("vision_model", "qwen3-vl:4b-instruct"))
         r = ctk.CTkFrame(box, fg_color="transparent")
         r.pack(fill="x", padx=16)
         for name, label, desc in VISION_MODELS:
