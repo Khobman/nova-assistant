@@ -203,7 +203,9 @@ class BrowserSession:
         except ImportError:
             raise BrowserError("Website control isn't installed in this build of Nova.")
         os.makedirs(self.profile_dir, exist_ok=True)
-        pw = sync_playwright().start()
+        from .proc import clean_launch
+        with clean_launch():                    # the driver (and Chrome under it) mustn't inherit Nova's DLL folder
+            pw = sync_playwright().start()
         last = None
         for channel in ("chrome", "msedge"):
             try:

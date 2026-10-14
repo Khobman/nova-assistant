@@ -17,6 +17,7 @@ from ..security.policy import Tier
 from ..understand import best
 from .base import ActionPlan, Context, Tool, ToolError, ToolResult
 from .web import check_account
+from ..proc import clean_launch
 
 
 @dataclass(frozen=True)
@@ -106,7 +107,8 @@ class SearchIn(Tool):
                 if sys.platform != "win32":
                     return ToolResult(f"(Test mode) would search {svc.label} for {query}.")
                 try:
-                    os.startfile(target)  # type: ignore[attr-defined]
+                    with clean_launch():
+                        os.startfile(target)  # type: ignore[attr-defined]
                 except OSError:
                     return ToolResult(f"I couldn't open {svc.label}. Is it installed?", ok=False)
                 return ToolResult(f"Searching {svc.label} for {query}.")
@@ -159,7 +161,8 @@ class OpenSettingsPage(Tool):
         def run():
             if sys.platform != "win32":
                 return ToolResult(f"(Test mode) would open {uri}.")
-            os.startfile(uri)  # type: ignore[attr-defined]
+            with clean_launch():
+                os.startfile(uri)  # type: ignore[attr-defined]
             return ToolResult(f"Opened {m.key} settings. I can't change settings myself, but you can there.")
         return ActionPlan(f"Open {m.key} settings", run, signature=f"settings|{m.key}")
 

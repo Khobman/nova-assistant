@@ -23,6 +23,7 @@ import time
 from dataclasses import dataclass
 
 from .security import validators
+from .proc import clean_launch
 
 BLOCKED_NAME_WORDS = re.compile(
     r"\b(command prompt|powershell|terminal|registry|regedit|windows tools|administrative tools|computer management|"
@@ -134,5 +135,6 @@ def launch(app: StartApp) -> str:
         return f"(Test mode) would open {app.name}."
     windir = os.environ.get("SystemRoot") or r"C:\Windows"
     explorer = os.path.join(windir, "explorer.exe")
-    subprocess.Popen([explorer, "shell:AppsFolder\\" + app.app_id], close_fds=True)
+    with clean_launch():
+        subprocess.Popen([explorer, "shell:AppsFolder\\" + app.app_id], close_fds=True)
     return f"Opening {app.name}."

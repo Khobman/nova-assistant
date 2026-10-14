@@ -22,6 +22,7 @@ import time
 from ..security.files import (EXECUTABLE_EXTS, ScopeError, extract_zip_safely, inspect_zip, unique_path)
 from ..security.policy import Tier
 from .base import ActionPlan, Context, Tool, ToolError, ToolResult
+from ..proc import clean_launch
 
 KINDS = {
     "zip": {".zip"}, "archive": {".zip", ".rar", ".7z", ".tar", ".gz"},
@@ -219,7 +220,8 @@ class OpenFile(Tool):
 
         def run():
             if ctx.platform == "win32":
-                os.startfile(path)  # type: ignore[attr-defined]
+                with clean_launch():
+                    os.startfile(path)  # type: ignore[attr-defined]
             return ToolResult(f"Opened {os.path.basename(path)}.")
         return ActionPlan(f"Open {os.path.basename(path)}", run, signature=f"openfile|{path}")
 
@@ -241,7 +243,8 @@ class OpenFolder(Tool):
         def run():
             if ctx.platform == "win32":
                 windir = os.environ.get("SystemRoot", r"C:\Windows")
-                subprocess.Popen([os.path.join(windir, "explorer.exe"), target], close_fds=True)
+                with clean_launch():
+                    subprocess.Popen([os.path.join(windir, "explorer.exe"), target], close_fds=True)
             return ToolResult(f"Opened {ctx.scope.alias_for(target)} in File Explorer.")
         return ActionPlan(f"Show {ctx.scope.alias_for(target)}", run, signature=f"openfolder|{target}")
 

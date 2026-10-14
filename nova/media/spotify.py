@@ -21,6 +21,7 @@ from urllib.parse import quote
 
 from ..desktop import DesktopError
 from .matching import Item, choose, split_by, words
+from ..proc import clean_launch
 
 FILTERS = {"song": "Songs", "artist": "Artists", "album": "Albums", "playlist": "Playlists",
            "podcast": "Podcasts & Shows", "audiobook": "Audiobooks"}
@@ -101,13 +102,18 @@ def press(control) -> None:
         control.Click(simulateMove=False)
 
 
+def _startfile(uri: str) -> None:
+    with clean_launch():
+        os.startfile(uri)  # type: ignore[attr-defined]
+
+
 class SpotifyController:
     """Runs every UI Automation call on the desktop-control thread (COM rules)."""
 
     def __init__(self, desktop, launcher=None, opener=None, sleep=time.sleep):
         self.d = desktop                       # nova.desktop.DesktopSession
         self._launch = launcher or self._launch_real
-        self._open = opener or (lambda uri: os.startfile(uri))  # type: ignore[attr-defined]
+        self._open = opener or _startfile
         self.sleep = sleep
 
     # ------------------------------------------------------------ window & startup
@@ -126,7 +132,8 @@ class SpotifyController:
         exe = spotify_exe()
         if exe:
             args = [exe, "--force-renderer-accessibility"] + ([f"--uri={uri}"] if uri else [])
-            subprocess.Popen(args, close_fds=True)
+            with clean_launch():
+                subprocess.Popen(args, close_fds=True)
         else:
             self._open(uri or "spotify:")
 

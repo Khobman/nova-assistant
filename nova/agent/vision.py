@@ -57,6 +57,7 @@ class OllamaVision:
             raise LLMError("The screen model sent back something I couldn't read.")
         text = re.sub(r"<think>.*?</think>", "", text or "", flags=re.S).strip()
         text = re.sub(r"^#+\s*", "", text, flags=re.M)
+        text = re.sub(r"^\s*```[\w+-]*\s*$\n?", "", text, flags=re.M)        # code fences -> plain lines
         text = re.sub(r"\*\*(.+?)\*\*", r"\1", text)
         return text or "I couldn't make out anything useful on the screen."
 

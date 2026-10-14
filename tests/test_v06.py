@@ -403,3 +403,18 @@ def test_config_v06_settings(tmp_path):
     assert cfg["ai"]["vision_model"] == "qwen3-vl:8b-instruct" and cfg["weather"]["units"] == "celsius"
     assert cfg["ui"]["close_to_tray"] is False and len(warn) >= 3
 
+
+
+def test_every_launch_uses_a_clean_dll_path():
+    """Programs Nova starts must not inherit the packaged app's private DLL folder (found on a real PC: Ollama
+    started by Nova loaded Nova's MSVCP140.dll)."""
+    import pathlib
+    import re
+    root = pathlib.Path(__file__).resolve().parents[1] / "nova"
+    for f in root.rglob("*.py"):
+        lines = f.read_text(encoding="utf-8").splitlines()
+        for i, line in enumerate(lines):
+            if re.search(r"subprocess\.Popen\(|os\.startfile\(|webbrowser\.open\(|sync_playwright\(\)\.start", line) \
+                    and not line.lstrip().startswith(("#", "\"", "'")):
+                window = "\n".join(lines[max(0, i - 3):i])
+                assert "clean_launch()" in window, f"{f.name}:{i + 1} launches a program without clean_launch()"

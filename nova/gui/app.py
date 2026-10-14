@@ -39,6 +39,7 @@ from .dialogs import ReviewDialog
 from .help import HelpWindow
 from .star import Star
 from .widgets import Chip, ConfirmCard, PictureCard, Pill, SourcesCard
+from ..proc import clean_launch
 
 VERSION = "0.6"
 CONFIRM_TIMEOUT = 60
@@ -1042,13 +1043,15 @@ class NovaApp(ctk.CTk):
 
     def open_settings_file(self):
         if hasattr(os, "startfile"):
-            os.startfile(config_path())  # type: ignore[attr-defined]
+            with clean_launch():
+                os.startfile(config_path())  # type: ignore[attr-defined]
         self.show_reply("I opened the settings file. Save it, then choose Reload settings from the ⋯ menu. "
                         "You'll be asked to approve the changes.", "info", [], speak=False)
 
     def open_link(self, url: str):
         import webbrowser
-        webbrowser.open(url)
+        with clean_launch():
+            webbrowser.open(url)
 
     def open_in_nova_browser(self, url):
         def work():
@@ -1086,7 +1089,8 @@ class NovaApp(ctk.CTk):
         self.show_reply(("Activity log checked: " if ok else "Log tampering detected: ") + msg,
                         "info" if ok else "alert", [], speak=False)
         if hasattr(os, "startfile") and os.path.exists(self.brain.audit.path):
-            os.startfile(self.brain.audit.path)  # type: ignore[attr-defined]
+            with clean_launch():
+                os.startfile(self.brain.audit.path)  # type: ignore[attr-defined]
 
 
 def run(start_hidden: bool = False):
