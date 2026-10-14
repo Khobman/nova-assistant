@@ -11,7 +11,10 @@ How it works (two models, so it's both cheap and accurate):
   4. While Nova is waiting for your answer to a question (or just after you
      said "Nova" on its own), the next sentence is transcribed directly, no
      "Nova" needed.
-  5. While Nova is talking, the microphone is ignored so it can't hear itself.
+  5. While Nova is talking, only "Nova, stop" / "stop" / "Nova, <something else>" get through (barge-in). What
+     Nova hears is compared with what it's saying, so it doesn't interrupt itself through your speakers.
+  6. After Nova answers something you SAID, it keeps listening for a few seconds, so you can just keep talking
+     ("what about tomorrow?") - background chatter that isn't a command is ignored.
 """
 from __future__ import annotations
 import json
@@ -46,10 +49,41 @@ def is_stop(text: str) -> bool:
     return t in STOP_WORDS
 
 
+def _norm(text: str) -> str:
+    return re.sub(r"\s+", " ", re.sub(r"[^\w\s']", " ", (text or "").lower())).strip()
+
+
+BARGE_WAKE = re.compile(rf"\b(?:(?:hey|hi|okay|ok)\s+)?{WAKE_WORDS}\b[\s,]*(.*)$")
+BARGE_STOP = re.compile(r"\b(stop|be quiet|shut up|cancel|enough|pause|quiet)\b")
+
+
+def barge_decision(heard: str, speaking: str) -> tuple[str, str | None] | None:
+    """While Nova talks: ('stop', None), ('cmd', 'play x') or None (it was just Nova's own voice / noise)."""
+    t, s = _norm(heard), _norm(speaking)
+    if not t:
+        return None
+    said = set(s.split())
+    m = BARGE_WAKE.search(t)
+    if m and "nova" not in said:
+        rest = m.group(1).strip()
+        if not rest or is_stop(rest) or is_stop("nova " + rest) or BARGE_STOP.match(rest):
+            return "stop", None
+        words = rest.split()
+        echoed = sum(w in said for w in words) / max(1, len(words))
+        if echoed < 0.6 and len(words) <= 20:
+            return "cmd", rest
+        return "stop", None
+    m2 = BARGE_STOP.search(t)
+    if m2 and m2.group(1) not in said and len(t.split()) <= 6:
+        return "stop", None
+    return None
+
+
 class HandsFree:
     def __init__(self, gate_model_path: str | None, on_command, on_wake=None, on_stop=None, on_error=None,
                  is_muted=lambda: False, is_busy=lambda: False, transcriber=None, prompt=lambda: "",
-                 on_heard=None, on_level=None, on_state=None):
+                 on_heard=None, on_level=None, on_state=None, barge_in: bool = False, spoken=lambda: "",
+                 on_barge=None, accept_followup=None):
         self.gate_model_path = gate_model_path
         self.on_command, self.on_wake, self.on_stop, self.on_error = on_command, on_wake, on_stop, on_error
         self.on_heard, self.on_level, self.on_state = on_heard, on_level, on_state
@@ -58,7 +92,10 @@ class HandsFree:
         self.prompt = prompt
         self._stop = threading.Event()
         self._follow_until = 0.0
+        self._follow_filtered = False     # conversation follow-up (filtered) vs answering a question (anything)
         self._capture_until = 0.0
+        self.barge_in, self.spoken, self.on_barge = barge_in, spoken, on_barge
+        self.accept_followup = accept_followup
         self._thread: threading.Thread | None = None
 
     # ------------------------------------------------------------ control
@@ -76,9 +113,13 @@ class HandsFree:
     def running(self) -> bool:
         return bool(self._thread and self._thread.is_alive())
 
-    def expect_followup(self, seconds: float = 8.0):
-        """Accept the next sentence without the wake word (answers to Nova's questions)."""
+    def expect_followup(self, seconds: float = 8.0, conversational: bool = False):
+        """Accept the next sentence without the wake word (answers to Nova's questions, or a follow-up)."""
         self._follow_until = time.monotonic() + seconds
+        self._follow_filtered = conversational
+
+    def end_followup(self):
+        self._follow_until = 0.0
 
     def listening_for_anything(self, now: float | None = None) -> bool:
         now = time.monotonic() if now is None else now
@@ -106,8 +147,12 @@ class HandsFree:
             self.on_wake and self.on_wake()
             return None
         if now < self._capture_until or now < self._follow_until:
+            filtered = self._follow_filtered and not now < self._capture_until
+            cmd = re.sub(r"[.!]+$", "", text)
+            if filtered and self.accept_followup is not None and not self.accept_followup(cmd):
+                return None                     # chatter in the room, not a follow-up - keep waiting
             self._capture_until = self._follow_until = 0
-            return re.sub(r"[.!]+$", "", text)
+            return cmd
         return None
 
     def gate_says_maybe(self, gate_text: str) -> bool:
@@ -140,6 +185,7 @@ class HandsFree:
                 pass
 
         seg = Segmenter()
+        bseg = Segmenter(end_silence_ms=450, max_seconds=4.0)      # short pieces while Nova talks
         self.on_state and self.on_state("ready")
         try:
             with sd.RawInputStream(samplerate=SAMPLE_RATE, blocksize=1600, dtype="int16", channels=1,
@@ -151,7 +197,12 @@ class HandsFree:
                     except queue.Empty:
                         continue
                     if self.is_muted():
+                        if not was_muted:
+                            bseg.reset()
                         was_muted = True
+                        if self.barge_in and gate_model is not None:
+                            for utt in bseg.feed(chunk):
+                                self._handle_barge(utt, gate_model)
                         continue
                     if was_muted:                       # Nova just finished talking: start fresh
                         seg.reset()
@@ -166,6 +217,22 @@ class HandsFree:
         except Exception as e:
             self.on_error and self.on_error(f"Microphone problem ({type(e).__name__}). Is a mic plugged in "
                                             "and allowed in Windows Settings → Privacy → Microphone?")
+
+    def _handle_barge(self, pcm: bytes, gate_model) -> None:
+        """Someone spoke while Nova was talking: was it "Nova, stop" / a new command, or Nova's own voice?"""
+        from vosk import KaldiRecognizer
+        rec = KaldiRecognizer(gate_model, SAMPLE_RATE, json.dumps(GATE_GRAMMAR))
+        rec.AcceptWaveform(pcm)
+        gate = json.loads(rec.FinalResult()).get("text", "")
+        if not self.gate_says_maybe(gate):
+            return
+        fast = getattr(self.transcriber, "fast", None) or self.transcriber
+        text = fast.transcribe(pcm, self.prompt())
+        decision = barge_decision(text, self.spoken())
+        if decision and self.on_barge:
+            if self.on_heard:
+                self.on_heard(text, True)
+            self.on_barge(decision[1])
 
     def _handle_audio(self, pcm: bytes, gate_model) -> None:
         direct = self.listening_for_anything()

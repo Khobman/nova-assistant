@@ -23,6 +23,21 @@ def selftest(out_path: str, argv: list[str]) -> int:
     check("whisper", lambda: __import__("faster_whisper").__version__)
     check("browser_control", lambda: bool(__import__("playwright.sync_api", fromlist=["sync_playwright"])))
     check("search", lambda: bool(__import__("ddgs")))
+    check("tray", lambda: bool(__import__("pystray")))
+    check("screenshots", lambda: bool(__import__("PIL.ImageGrab", fromlist=["grab"])))
+
+    def natural_voice():
+        import os
+        import espeakng_loader
+        import onnxruntime
+        from kokoro_onnx.tokenizer import Tokenizer
+        assert os.path.isdir(espeakng_loader.get_data_path()), "espeak data missing"
+        phon = Tokenizer().phonemize("Hello there", "en-gb")
+        if not phon:
+            raise RuntimeError("no phonemes")
+        return f"onnxruntime {onnxruntime.__version__}, {phon}"
+
+    check("natural_voice", natural_voice)
 
     def uia():
         import uiautomation as auto
@@ -50,6 +65,18 @@ def selftest(out_path: str, argv: list[str]) -> int:
             return text
         check("transcribe", transcribe)
 
+    if "--voice-model" in argv:
+        def speak():
+            from nova.voice.tts import NeuralSpeaker
+            sp = NeuralSpeaker(argv[argv.index("--voice-model") + 1])
+            sp._ready.wait(60)
+            if not sp.neural:
+                raise RuntimeError(sp.error or "voice didn't load")
+            audio, sr = sp.synth("Timer set for ten minutes.")
+            sp.stop()
+            return f"{len(audio) / sr:.2f}s of audio"
+        check("synthesize", speak)
+
     with open(out_path, "w", encoding="utf-8") as f:
         json.dump(report, f, indent=2)
     return 0 if all(v["ok"] for v in report.values()) else 1
@@ -59,4 +86,4 @@ if __name__ == "__main__":
     if len(sys.argv) > 2 and sys.argv[1] == "--selftest":
         sys.exit(selftest(sys.argv[2], sys.argv))
     from nova.gui import run
-    run()
+    run(start_hidden="--tray" in sys.argv)

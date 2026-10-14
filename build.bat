@@ -21,9 +21,11 @@ pyinstaller --noconfirm --onedir --windowed --name Nova ^
   --collect-all playwright ^
   --collect-all uiautomation --collect-submodules comtypes ^
   --collect-all ddgs --collect-all primp --collect-all lxml ^
+  --collect-all kokoro_onnx --collect-all espeakng_loader --collect-all phonemizer --collect-all onnxruntime ^
+  --collect-all pystray ^
   --hidden-import pyttsx3.drivers --hidden-import pyttsx3.drivers.sapi5 ^
   --hidden-import win32com.client --hidden-import pythoncom ^
-  --exclude-module onnxruntime --exclude-module speech_recognition --exclude-module matplotlib ^
+  --exclude-module speech_recognition --exclude-module matplotlib ^
   main.py || goto :err
 echo [5/5] Checking the build...
 dist\Nova\Nova.exe --selftest "%TEMP%\nova-selftest.json"

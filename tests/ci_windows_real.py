@@ -32,6 +32,10 @@ PHRASES = [
     ("Nova, watch Stranger Things on Netflix.", "stream_play", "stranger things"),
     ("Nova, skip the ad.", "video_control", "skip_ad"),
     ("Nova, turn on shuffle.", "spotify_control", "shuffle_on"),
+    ("Nova, set a timer for ten minutes.", "set_timer", None),
+    ("Nova, remind me to call mom in twenty minutes.", "set_reminder", None),
+    ("Nova, what's on my screen?", "look_at_screen", None),
+    ("Nova, what's the weather tomorrow?", "weather", None),
 ]
 
 
@@ -84,7 +88,8 @@ def speech() -> int:
     quick = {"open_site", "open_app", "search", "youtube_search", "search_in", "media", "settings", "switch",
              "list_windows", "chat", "undo", "extract_latest_zip", "open_folder", "find_files",
                  "media_site", "spotify_play", "spotify_control", "youtube_play", "stream_play", "pick_on_page",
-                 "video_control", "correction", "teach"}
+                 "video_control", "correction", "teach", "set_timer", "set_reminder", "set_alarm", "list_reminders",
+                 "cancel_reminder", "remember", "recall", "forget_memory", "look_at_screen", "weather", "now_playing"}
 
     def is_simple(text):
         from nova.voice.handsfree import split_wake
@@ -132,6 +137,42 @@ def speech() -> int:
     return 1 if failures > 1 else 0           # allow one slip from the robotic test voice
 
 
+def voice() -> int:
+    """Nova's natural voice says commands; Nova's own ears (Whisper) must understand them."""
+    from nova.config import DEFAULT_CONFIG
+    from nova.parser import parse
+    from nova.voice import models
+    from nova.voice.stt import Transcriber, build_prompt
+    from nova.voice.tts import NeuralSpeaker
+    os.makedirs(DATA, exist_ok=True)
+    t0 = time.time()
+    models.download_kokoro(DATA)
+    print(f"voice model ready in {time.time() - t0:.0f}s")
+    sp = NeuralSpeaker(models.kokoro_dir(DATA), "george")
+    sp._ready.wait(120)
+    assert sp.neural, sp.error
+    ears = Transcriber(models.whisper_dir(DATA, "small.en"))
+    assert ears.load(), ears.error
+    prompt = build_prompt(list(DEFAULT_CONFIG["sites"]) + list(DEFAULT_CONFIG["apps"]))
+    fails = 0
+    for text, kind in [("Set a timer for ten minutes.", "set_timer"), ("Play Blinding Lights by The Weeknd.", "spotify_play"),
+                       ("What does this error mean?", "look_at_screen"), ("Remind me to stretch in an hour.", "set_reminder")]:
+        for v in ("george", "heart"):
+            t1 = time.time()
+            audio, sr = sp.synth(text, v)
+            synth = time.time() - t1
+            a16 = np.interp(np.linspace(0, len(audio) - 1, int(len(audio) * 16000 / sr)), np.arange(len(audio)), audio)
+            pcm = (np.clip(a16, -1, 1) * 32767).astype(np.int16).tobytes()
+            heard = ears.transcribe(pcm, prompt)
+            got = parse(heard, DEFAULT_CONFIG).kind
+            ok = got == kind
+            fails += not ok
+            print(f"{'PASS' if ok else 'FAIL'}  [{v}] {text!r} -> made {len(audio) / sr:.1f}s audio in {synth:.2f}s -> "
+                  f"heard {heard!r} -> {got}")
+    sp.stop()
+    return 1 if fails > 1 else 0
+
+
 def apps() -> int:
     import subprocess
     from nova.desktop import DesktopSession
@@ -168,4 +209,4 @@ def apps() -> int:
 
 
 if __name__ == "__main__":
-    sys.exit({"speech": speech, "apps": apps}[sys.argv[1]]())
+    sys.exit({"speech": speech, "apps": apps, "voice": voice}[sys.argv[1]]())

@@ -358,3 +358,48 @@ def test_save_pref_refuses_security_settings(make_assistant):
         a.save_pref("safety", "max_actions_per_minute", 30)
     with pytest.raises(ValueError):
         a.save_pref("ai", "ollama_url", "http://evil.example")
+
+
+# ------------------------------------------------------------------ conversation
+def test_barge_in_decisions():
+    from nova.voice.handsfree import barge_decision
+    speaking = "It's 12 degrees and clear in Toronto. Today: high 15, low 5."
+    assert barge_decision("Nova, stop.", speaking) == ("stop", None)
+    assert barge_decision("stop", speaking) == ("stop", None)
+    assert barge_decision("Nova, play Drake.", speaking) == ("cmd", "play drake")
+    assert barge_decision("clear in Toronto today", speaking) is None          # just Nova's own voice
+    assert barge_decision("", speaking) is None
+    # Nova saying its own name must not count as you calling it
+    assert barge_decision("Hi I'm Nova", "Hi, I'm Nova. What can I do?") is None
+    # Nova saying "stop" itself (e.g. "the bus stop") isn't you
+    assert barge_decision("the bus stop", "Your reminder: get off at the bus stop.") is None
+
+
+def test_followup_filter_ignores_chatter():
+    from nova.voice.handsfree import HandsFree
+    got = []
+    hf = HandsFree(None, on_command=got.append, accept_followup=lambda t: t.startswith("what about"))
+    hf.expect_followup(5, conversational=True)
+    assert hf.handle_utterance("mom can you pass the salt", now=None) is None      # chatter: ignored
+    assert hf.handle_utterance("what about tomorrow", now=None) == "what about tomorrow"
+    hf.expect_followup(5)                                                           # answering a question: anything
+    assert hf.handle_utterance("Toronto") == "Toronto"
+
+
+def test_hotkey_combos():
+    from nova.hotkey import parse_combo
+    assert parse_combo("ctrl+alt+space") == (0x3, 0x20)
+    assert parse_combo("win+alt+n") == (0x9, 0x4E)
+    assert parse_combo("off") is None and parse_combo("space") is None and parse_combo("ctrl+alt+f13") is None
+
+
+def test_config_v06_settings(tmp_path):
+    from nova.config import sanitize
+    cfg, warn = sanitize({"voice": {"voice": "lewis", "speed": 500, "hotkey": "ctrl+alt+delete", "engine": "evil"},
+                          "ai": {"vision_model": "qwen3-vl:8b"}, "weather": {"city": "Toronto", "units": "kelvin"},
+                          "ui": {"close_to_tray": False}})
+    assert cfg["voice"]["voice"] == "lewis" and cfg["voice"]["speed"] == 140
+    assert cfg["voice"]["hotkey"] == "ctrl+alt+space" and cfg["voice"]["engine"] == "natural"
+    assert cfg["ai"]["vision_model"] == "qwen3-vl:8b" and cfg["weather"]["units"] == "celsius"
+    assert cfg["ui"]["close_to_tray"] is False and len(warn) >= 3
+

@@ -1,8 +1,8 @@
 """Nova's main window.
 
 Layout (top to bottom):
-  top bar   wordmark, Hands-free and Voice switches, Pause, Help, menu
-  sky       the star + what Nova heard / is doing + AI and safety status
+  top bar   wordmark, Hands-free and Voice switches, Pause, Settings, Help, menu
+  hero      the star; a greeting and a big live clock; what Nova heard; live pills (timers, the song playing)
   chat      the conversation, in one calm centred column
   dock      quick chips, the text box, the mic and Send
 
@@ -11,14 +11,16 @@ Threading model (keeps things simple and race-free):
   * ONE worker thread runs requests one at a time (brain.run).
   * When the worker needs you (a yes/no or a question), GuiChannel shows a
     card and the worker waits until you answer or it times out.
-  * Voice (push-to-talk and hands-free) runs on its own thread and just
-    submits text.
+  * Voice (push-to-talk, hands-free and the talk shortcut) runs on its own threads and just submits text.
+  * A one-second tick on the window thread fires timers/reminders and updates the clock and pills.
 """
 from __future__ import annotations
+import datetime as dt
 import os
 import queue
 import sys
 import threading
+import time
 import tkinter as tk
 from tkinter import messagebox
 
@@ -27,25 +29,36 @@ import customtkinter as ctk
 from ..brain import Assistant, ConfirmAnswer, ConfirmRequest
 from ..config import config_path, data_dir, load_config
 from ..security import SingleInstance
-from ..voice import HandsFree, Speaker, SpeechRecognizer, Transcriber, build_prompt, record_once
+from ..voice import HandsFree, SpeechRecognizer, Transcriber, build_prompt, record_once
 from ..voice import models as voice_models
+from ..voice.tts import make_speaker
+from . import sound
 from . import theme as T
+from .alert import AlertCard
 from .dialogs import ReviewDialog
 from .help import HelpWindow
 from .star import Star
-from .widgets import Chip, ConfirmCard, SourcesCard
+from .widgets import Chip, ConfirmCard, PictureCard, Pill, SourcesCard
 
-VERSION = "0.5"
+VERSION = "0.6"
 CONFIRM_TIMEOUT = 60
 ASK_TIMEOUT = 120
+FOLLOW_UP_SECONDS = 7
 CHIPS = [
+    ("What's on my screen?", "what's on my screen"),
+    ("10 minute timer", "set a timer for 10 minutes"),
+    ("Weather", "what's the weather"),
     ("Play my liked songs", "play my liked songs"),
     ("Pause", "pause"),
     ("Next song", "next song"),
-    ("YouTube", "open youtube"),
-    ("Classroom", "open google classroom"),
-    ("Unzip latest download", "extract the zip i just downloaded"),
 ]
+QUICK_INTENTS = {"open_site", "open_app", "search", "youtube_search", "search_in", "media", "settings", "switch",
+                 "list_windows", "chat", "undo", "extract_latest_zip", "open_folder", "find_files",
+                 "media_site", "spotify_play", "spotify_control", "youtube_play", "stream_play", "pick_on_page",
+                 "video_control", "correction", "teach", "set_timer", "set_reminder", "set_alarm", "list_reminders",
+                 "cancel_reminder", "remember", "recall", "forget_memory", "look_at_screen", "weather", "now_playing"}
+DISMISS = {"stop", "done", "dismiss", "ok", "okay", "thanks", "thank you", "got it", "turn it off", "shut up",
+           "stop it", "i'm up", "im up", "cancel", "nova stop", "stop nova", "stop the alarm", "stop the timer"}
 
 
 class GuiChannel:
@@ -59,6 +72,9 @@ class GuiChannel:
 
     def progress(self, text, speak=True):
         self.app.after(0, lambda: self.app.show_progress(text, speak))
+
+    def picture(self, png: bytes, caption: str):
+        self.app.after(0, lambda: self.app.show_picture(png, caption))
 
     def confirm(self, req: ConfirmRequest) -> ConfirmAnswer:
         box = {"ev": threading.Event(), "ans": None}
@@ -78,14 +94,14 @@ class GuiChannel:
 
 
 class NovaApp(ctk.CTk):
-    def __init__(self, cfg: dict, warnings: list[str], brain: Assistant | None = None):
+    def __init__(self, cfg: dict, warnings: list[str], brain: Assistant | None = None, start_hidden: bool = False):
         super().__init__()
         T.init_fonts()
         ctk.set_appearance_mode("dark")
         self.brain = brain or Assistant(cfg)
         self.name = self.brain.cfg.get("assistant_name", "Nova")
         vcfg = self.brain.cfg["voice"]
-        self.speaker = Speaker(vcfg.get("rate", 185), vcfg.get("voice_index", 1))
+        self.speaker = make_speaker(vcfg, self.brain.data_path)
         self.voice_on = tk.BooleanVar(value=vcfg.get("speak_replies", True))
         self.hands_free_on = tk.BooleanVar(value=False)
         self.handsfree: HandsFree | None = None
@@ -96,52 +112,76 @@ class NovaApp(ctk.CTk):
         self.ai_ready, self.ai_message = False, "Checking the AI brain…"
         self._listening = False
         self._help: HelpWindow | None = None
+        self._settings = None
         self._wrap = 600
+        self._last_source = "text"
+        self._followup_after_speech = False
+        self.alerts: list[AlertCard] = []
+        self._pills: dict[str, Pill] = {}
+        self._pill_sig = None
+        self._now_playing: tuple[str, str] | None = None
+        self._tick_n = 0
+        self.hotkey = None
+        self._hotkey_error: str | None = None
+        self.tray = None
+        self._told_tray = False
+        self._hidden = False
 
         self.title(self.name)
-        self.geometry("1080x760")
-        self.minsize(760, 560)
+        self.geometry("1100x780")
+        self.minsize(780, 580)
         self.configure(fg_color=T.NIGHT)
         root = getattr(sys, "_MEIPASS", os.path.join(os.path.dirname(__file__), "..", ".."))
-        icon = os.path.join(root, "assets", "nova.ico")
-        if os.path.exists(icon):
+        self._icon_ico = os.path.join(root, "assets", "nova.ico")
+        self._icon_png = os.path.join(root, "assets", "nova.png")
+        if os.path.exists(self._icon_ico):
             try:
-                self.iconbitmap(icon)
+                self.iconbitmap(self._icon_ico)
             except tk.TclError:
                 pass
 
         self._build_topbar()
-        self._build_sky()
+        self._build_hero()
         self._build_dock()
         self._build_chat()
         self.bind("<Escape>", lambda e: self.stop_task(pause=False) if self.busy else self.toggle_pause())
         self.bind("<F1>", lambda e: self.open_help())
+        self.bind("<Control-comma>", lambda e: self.open_settings())
         self.bind("<Control-space>", lambda e: self.start_listening())
         self.bind("<Configure>", self._on_resize)
         self.protocol("WM_DELETE_WINDOW", self._on_close)
         threading.Thread(target=self._worker, daemon=True, name="nova-worker").start()
         self.refresh_security_ui()
         self.check_ai()
+        self.apply_hotkey()
+        self._start_tray()
         self.after(300, lambda: self._startup(warnings + self.brain.folder_warnings))
+        self.after(1000, self._tick)
         if vcfg.get("hands_free") and self.voice_ready:
             self.after(800, lambda: (self.hands_free_on.set(True), self.toggle_hands_free()))
         elif self.voice_ready:
             self.after(1500, self._preload_speech)
+        if start_hidden and self.tray and self.tray.ok:
+            self.withdraw()
+            self._hidden = True
 
     # ================================================================ layout
     def _build_topbar(self):
         bar = ctk.CTkFrame(self, fg_color=T.NIGHT, corner_radius=0, height=52)
-        bar.pack(fill="x", padx=20, pady=(12, 0))
+        bar.pack(fill="x", padx=22, pady=(12, 0))
         ctk.CTkLabel(bar, text=self.name, font=(T.DISPLAY, 22, "bold"), text_color=T.TEXT).pack(side="left")
-        ctk.CTkLabel(bar, text=f"  v{VERSION}", font=(T.FONT, 11), text_color=T.FAINT).pack(side="left", pady=(6, 0))
+        ctk.CTkLabel(bar, text=f"  {VERSION}", font=(T.NUM, 12), text_color=T.FAINT).pack(side="left", pady=(6, 0))
 
         self.menu_btn = ctk.CTkButton(bar, text="⋯", width=38, height=32, corner_radius=16, fg_color="transparent",
                                       hover_color=T.CARD, text_color=T.MUTED, font=(T.FONT, 18),
                                       command=self._open_menu)
         self.menu_btn.pack(side="right")
-        ctk.CTkButton(bar, text="Help", width=64, height=32, corner_radius=16, fg_color="transparent",
+        ctk.CTkButton(bar, text="Help", width=60, height=32, corner_radius=16, fg_color="transparent",
+                      hover_color=T.CARD, text_color=T.MUTED, font=(T.FONT, 12), command=self.open_help
+                      ).pack(side="right", padx=2)
+        ctk.CTkButton(bar, text="Settings", width=78, height=32, corner_radius=16, fg_color="transparent",
                       border_width=1, border_color=T.LINE, hover_color=T.CARD, text_color=T.TEXT,
-                      font=(T.FONT, 12), command=self.open_help).pack(side="right", padx=6)
+                      font=(T.FONT, 12), command=self.open_settings).pack(side="right", padx=6)
         self.pause_btn = ctk.CTkButton(bar, text="", width=96, height=32, corner_radius=16, font=(T.FONT, 12),
                                        command=self.toggle_pause)
         self.pause_btn.pack(side="right", padx=6)
@@ -149,55 +189,69 @@ class NovaApp(ctk.CTk):
                                         hover_color="#E8A23A", text_color=T.GOLD_INK, font=(T.FONT, 12, "bold"),
                                         command=lambda: ReviewDialog(self))
         ctk.CTkSwitch(bar, text="Speak replies", variable=self.voice_on, progress_color=T.GOLD, button_color=T.TEXT,
-                      text_color=T.MUTED, font=(T.FONT, 12)).pack(side="right", padx=10)
+                      text_color=T.MUTED, font=(T.FONT, 12),
+                      command=lambda: self._save_pref("voice", "speak_replies", self.voice_on.get())
+                      ).pack(side="right", padx=10)
         ctk.CTkSwitch(bar, text="Hands-free", variable=self.hands_free_on, progress_color=T.CYAN, button_color=T.TEXT,
                       text_color=T.MUTED, font=(T.FONT, 12), command=self.toggle_hands_free).pack(side="right", padx=4)
 
         self.menu = tk.Menu(self, tearoff=0, bg=T.CARD, fg=T.TEXT, activebackground=T.CARD_HOVER,
                             activeforeground=T.TEXT, bd=0, font=(T.FONT, 11))
-        self.menu.add_command(label="Setup (accounts, AI, voice)", command=lambda: self.open_help("Setup"))
-        self.menu.add_command(label="Edit settings file", command=self.open_settings)
+        self.menu.add_command(label="Settings", command=self.open_settings)
+        self.menu.add_command(label="Edit settings file", command=self.open_settings_file)
         self.menu.add_command(label="Reload settings", command=self.reload_settings)
         self.menu.add_command(label="Activity log", command=self.open_log)
         self.menu.add_separator()
         self.menu.add_command(label="Start a new conversation", command=lambda: self.submit("new conversation", "button"))
+        self.menu.add_command(label="Quit Nova", command=self.quit_app)
 
-    def _build_sky(self):
-        sky = ctk.CTkFrame(self, fg_color=T.NIGHT, corner_radius=0)
-        sky.pack(fill="x", padx=20, pady=(4, 0))
-        self.star = Star(sky, size=124, bg=T.NIGHT)
+    def _build_hero(self):
+        hero = ctk.CTkFrame(self, fg_color=T.NIGHT, corner_radius=0)
+        hero.pack(fill="x", padx=22, pady=(2, 0))
+        self.star = Star(hero, size=128, bg=T.NIGHT)
         self.star.pack(side="left")
-        col = ctk.CTkFrame(sky, fg_color="transparent")
-        col.pack(side="left", fill="both", expand=True, padx=(6, 0))
+        right = ctk.CTkFrame(hero, fg_color="transparent")
+        right.pack(side="right", anchor="n", pady=(22, 0))
+        self.clock = ctk.CTkLabel(right, text="", font=(T.NUM, 40), text_color=T.TEXT, anchor="e")
+        self.clock.pack(anchor="e")
+        self.date = ctk.CTkLabel(right, text="", font=(T.FONT, 13), text_color=T.MUTED, anchor="e")
+        self.date.pack(anchor="e")
+
+        col = ctk.CTkFrame(hero, fg_color="transparent")
+        col.pack(side="left", fill="both", expand=True, padx=(8, 12))
+        self.greeting = ctk.CTkLabel(col, text="", font=(T.DISPLAY, 15), text_color=T.MUTED, anchor="w")
+        self.greeting.pack(fill="x", pady=(20, 0))
         self.status = ctk.CTkLabel(col, text="Ready", font=(T.FONT, 13), text_color=T.MUTED, anchor="w")
-        self.status.pack(fill="x", pady=(30, 0))
         self.heard = ctk.CTkLabel(col, text="", font=(T.DISPLAY, 21), text_color=T.TEXT, anchor="w", justify="left",
-                                  wraplength=700)
-        self.heard.pack(fill="x")
+                                  wraplength=600)
+        self.status.pack(fill="x", pady=(2, 0))
+        self.pill_row = ctk.CTkFrame(col, fg_color="transparent", height=30)
+        self.pill_row.pack(fill="x", pady=(8, 0))
         facts = ctk.CTkFrame(col, fg_color="transparent")
-        facts.pack(fill="x", pady=(6, 0))
+        facts.pack(fill="x", pady=(8, 0))
         self.ai_label = ctk.CTkLabel(facts, text="", font=(T.FONT, 12), cursor="hand2", anchor="w")
         self.ai_label.pack(side="left")
-        self.ai_label.bind("<Button-1>", lambda e: self.open_help("Setup"))
-        self.shield = ctk.CTkLabel(facts, text="", font=(T.FONT, 12), anchor="w")
-        self.shield.pack(side="left", padx=(18, 0))
+        self.ai_label.bind("<Button-1>", lambda e: self.open_settings("AI brain"))
         self.voice_label = ctk.CTkLabel(facts, text="", font=(T.FONT, 12), cursor="hand2", anchor="w")
         self.voice_label.pack(side="left", padx=(18, 0))
-        self.voice_label.bind("<Button-1>", lambda e: self.open_help("Setup"))
+        self.voice_label.bind("<Button-1>", lambda e: self.open_settings("Voice"))
+        self.shield = ctk.CTkLabel(facts, text="", font=(T.FONT, 12), anchor="w")
+        self.shield.pack(side="left", padx=(18, 0))
         if self.brain.elevated:
             ctk.CTkLabel(self, text="Nova is running as Administrator, so every action is switched off. "
                                     "Close it and open it normally.", fg_color=T.DANGER_BG, corner_radius=10,
-                         text_color=T.DANGER, font=(T.FONT, 13)).pack(fill="x", padx=20, pady=(8, 0), ipady=8)
-        ctk.CTkFrame(self, height=1, fg_color=T.LINE).pack(fill="x", padx=20, pady=(10, 0))
+                         text_color=T.DANGER, font=(T.FONT, 13)).pack(fill="x", padx=22, pady=(8, 0), ipady=8)
+        ctk.CTkFrame(self, height=1, fg_color=T.LINE).pack(fill="x", padx=22, pady=(12, 0))
+        self._update_clock()
 
     def _build_chat(self):
         self.chat = ctk.CTkScrollableFrame(self, fg_color=T.NIGHT, scrollbar_button_color=T.CARD,
                                            scrollbar_button_hover_color=T.CARD_HOVER)
-        self.chat.pack(fill="both", expand=True, padx=20, pady=(4, 0), before=self.dock)
+        self.chat.pack(fill="both", expand=True, padx=22, pady=(4, 0), before=self.dock)
 
     def _build_dock(self):
         self.dock = ctk.CTkFrame(self, fg_color=T.NIGHT, corner_radius=0)
-        self.dock.pack(side="bottom", fill="x", padx=20, pady=(0, 16))
+        self.dock.pack(side="bottom", fill="x", padx=22, pady=(0, 16))
         self.task_bar = ctk.CTkFrame(self.dock, fg_color=T.CARD, corner_radius=12)
         self.task_label = ctk.CTkLabel(self.task_bar, text="", text_color=T.TEXT, anchor="w", font=(T.FONT, 13))
         self.task_label.pack(side="left", padx=14, pady=8, fill="x", expand=True)
@@ -217,8 +271,8 @@ class NovaApp(ctk.CTk):
                                      hover_color=T.CARD_HOVER, text_color=T.TEXT, font=(T.FONT, 18),
                                      command=self.start_listening)
         self.mic_btn.pack(side="left", padx=(6, 4), pady=6)
-        self.entry = ctk.CTkEntry(bar, placeholder_text="Ask or tell me anything — “play Blinding Lights”, "
-                                                        "“watch Stranger Things on Netflix”",
+        self.entry = ctk.CTkEntry(bar, placeholder_text="Ask or tell me anything. “Remind me to stretch in an hour”, "
+                                                        "“what does this error mean?”",
                                   height=44, border_width=0, fg_color=T.PANEL, text_color=T.TEXT,
                                   placeholder_text_color=T.FAINT, font=(T.FONT, 14))
         self.entry.pack(side="left", fill="x", expand=True, padx=(4, 6))
@@ -236,22 +290,43 @@ class NovaApp(ctk.CTk):
     def _on_resize(self, event):
         if event.widget is self:
             self._wrap = max(360, min(720, int(self.winfo_width() * 0.62)))
-            self.heard.configure(wraplength=max(300, self.winfo_width() - 260))
+            self.heard.configure(wraplength=max(300, self.winfo_width() - 470))
+
+    def _greeting_text(self) -> str:
+        h = dt.datetime.now().hour
+        part = "Good morning" if 5 <= h < 12 else "Good afternoon" if 12 <= h < 17 else "Good evening" if h < 22 \
+            else "Up late"
+        who = self.brain.memory.user_name
+        return f"{part}, {who}" if who else part
+
+    def _update_clock(self):
+        now = dt.datetime.now()
+        self.clock.configure(text=now.strftime("%I:%M").lstrip("0") + now.strftime(" %p").lower())
+        self.date.configure(text=now.strftime("%A, %B ") + str(now.day))
+        self.greeting.configure(text=self._greeting_text())
 
     def _startup(self, warnings):
-        self.show_reply(f"Hi, I'm {self.name}. Type below, press the mic (or Ctrl+Space), or switch on hands-free "
-                        f"and start with “{self.name}, …”. Press F1 to see everything I can do.", "info", [], speak=False)
+        who = self.brain.memory.user_name
+        self.show_reply(f"Hi{' ' + who if who else ''}. Type below, press the mic, or press "
+                        f"{self.hotkey_label()} in any app and talk. Switch on Hands-free to just say “{self.name}, …”. "
+                        "Settings has voices, screen reading and more.", "info", [], speak=False)
         for w in warnings:
             self._bubble("Settings: " + w, kind="warning")
         bad = self.brain.account_problems()
         if bad:
             self._bubble(f"Your {' and '.join(bad)} account isn't linked to a Chrome profile yet, so links could open "
-                         "in the wrong account. Pick the right ones in Setup → Your accounts.", kind="warning")
+                         "in the wrong account. Pick the right ones in Settings → Accounts.", kind="warning")
         if not self.voice_ready:
-            self._bubble("Voice isn't set up yet. Open Setup → Voice to download the free offline speech models "
-                         "(about 530 MB, one time).", kind="info")
+            self._bubble("Voice isn't set up yet. Open Settings → Listening to download the free offline speech "
+                         "models (about 530 MB, one time).", kind="info")
+        elif not voice_models.kokoro_installed(self.brain.data_path):
+            self._bubble("New: a natural, human-sounding voice. Download it in Settings → Voice (197 MB, offline).",
+                         kind="info")
         if self.brain.pending_changes:
             ReviewDialog(self)
+        missed = [r for r in self.brain.reminders.due_now() if time.time() - r.due > 60]
+        for r in missed[:5]:
+            self._fire(r, missed=True)
 
     # ================================================================ chat drawing
     def _scroll(self):
@@ -267,7 +342,7 @@ class NovaApp(ctk.CTk):
     def _bubble(self, text, kind="reply"):
         """kind: mine | reply | info | progress | warning | alert | question"""
         row = ctk.CTkFrame(self.chat, fg_color="transparent")
-        row.pack(fill="x", pady=(10 if kind in ("mine", "reply", "question") else 3, 0))
+        row.pack(fill="x", pady=(12 if kind in ("mine", "reply", "question") else 3, 0))
         w = self._wrap
         if kind == "mine":
             ctk.CTkLabel(row, text=text, wraplength=w - 80, justify="left", anchor="e", fg_color=T.CARD,
@@ -290,16 +365,29 @@ class NovaApp(ctk.CTk):
         self._scroll()
         return row
 
+    def show_picture(self, png: bytes, caption: str):
+        row = ctk.CTkFrame(self.chat, fg_color="transparent")
+        row.pack(fill="x", pady=(6, 0))
+        try:
+            PictureCard(row, png, caption).pack(side="left", padx=(30, 0))
+        except Exception:
+            ctk.CTkLabel(row, text=caption, text_color=T.FAINT, font=(T.FONT, 12)).pack(side="left", padx=(30, 0))
+        self.status.configure(text=caption + "…", text_color=T.GOLD)
+        self._scroll()
+
     def _speak(self, text):
         if self.voice_on.get() and self.speaker.enabled:
             self.star.set_state("speaking")
             self.speaker.say(text)
-            self._watch_speaking()
+            self.after(120, self._watch_speaking)
 
     def _watch_speaking(self):
         if self.speaker.speaking.is_set():
             self.after(150, self._watch_speaking)
         else:
+            if self._followup_after_speech:
+                self._followup_after_speech = False
+                self._open_followup()
             self._idle()
 
     def show_reply(self, text, kind, sources, speak=True):
@@ -314,10 +402,18 @@ class NovaApp(ctk.CTk):
         if kind == "alert":
             self.bell()
             self.refresh_security_ui()
-        if speak:
+        will_speak = speak and self.voice_on.get() and self.speaker.enabled
+        conversational = (self._last_source == "voice" and kind in ("reply", "info") and speak and
+                          not text.rstrip().endswith("?"))
+        if will_speak:
+            self._followup_after_speech = conversational
             self._speak(text)
+        elif conversational:
+            self._open_followup()
         if self.handsfree and text.rstrip().endswith("?"):
             self.handsfree.expect_followup()
+        if self._hidden and kind in ("reply", "alert") and self.tray and not will_speak:
+            self.tray.notify(self.name, text[:200])
         if not self.busy:
             self._idle()
 
@@ -336,6 +432,8 @@ class NovaApp(ctk.CTk):
         self.pending = {"type": "confirm", "box": box, "card": card, "req": req}
         self._scroll()
         self.bell()
+        if self._hidden:
+            self.show_window()
         self.star.set_state("listening")
         self.status.configure(text="Waiting for your OK", text_color=T.CYAN)
         self._speak(f"Should I {req.summary[0].lower() + req.summary[1:]}?"
@@ -380,8 +478,11 @@ class NovaApp(ctk.CTk):
             return
         if source != "button":
             self.entry.delete(0, "end")
+        if self.alerts and self._answer_alert(text):
+            return
         self._bubble(text, kind="mine")
         via = "voice" if source == "voice" else "typed"
+        self._last_source = source
 
         if self.pending:
             if self.pending["type"] == "confirm":
@@ -421,10 +522,14 @@ class NovaApp(ctk.CTk):
         self.task_bar.pack_forget()
         self.expire_pending()
         self.refresh_security_ui()
+        self.refresh_pills()
 
     def stop_task(self, pause=False):
         self.brain.cancel_current()
         self.speaker.stop_talking()
+        self._followup_after_speech = False
+        for a in list(self.alerts):
+            a.done()
         if self.pending:
             self.answer_pending(False if self.pending["type"] == "confirm" else None, "button")
         if pause:
@@ -437,6 +542,110 @@ class NovaApp(ctk.CTk):
             return self.show_reply("I'm busy. Try the link again in a moment.", "info", [])
         self.jobs.put(("\x00open_source:" + url, "button"))
 
+    # ================================================================ timers, reminders, pills
+    def _tick(self):
+        try:
+            self._tick_n += 1
+            if self._tick_n % 5 == 0 or dt.datetime.now().second == 0:
+                self._update_clock()
+            for r in self.brain.reminders.due_now():
+                self._fire(r)
+            if self._tick_n % 3 == 0:
+                self._poll_now_playing()
+            self.refresh_pills()
+        finally:
+            self.after(1000, self._tick)
+
+    def _fire(self, r, missed: bool = False):
+        """A timer/reminder/alarm went off: chime, show the card, say it."""
+        self.brain.reminders.fired(r.id)
+        card = AlertCard(self, r, missed=missed, stack=len(self.alerts))
+        self.alerts.append(card)
+        from .alert import TITLES
+        self._bubble(f"{TITLES.get(r.kind, 'Reminder')}{' (missed)' if missed else ''}: {card.message()}", kind="warning")
+        if self.voice_on.get() and not missed:
+            self.after(900, lambda: self._speak(card.spoken()))
+        if self.handsfree:
+            self.handsfree.expect_followup(90)             # "stop" / "snooze" without saying Nova
+        self.refresh_pills()
+
+    def alert_closed(self, card, snoozed: bool):
+        if card in self.alerts:
+            self.alerts.remove(card)
+        r = card.r
+        if snoozed:
+            self.brain.reminders.add(r.kind, time.time() + 300, r.text, duration=r.duration)
+            self._bubble(f"Snoozed for 5 minutes: {card.message()}", kind="info")
+        self.speaker.stop_talking()
+        if self.handsfree and not self.alerts:
+            self.handsfree.end_followup()
+        self.refresh_pills()
+
+    def _answer_alert(self, text: str) -> bool:
+        t = text.lower().strip(" .!,")
+        t = t.removeprefix("nova ").removeprefix("hey nova ").strip(" ,")
+        if "snooze" in t or t in ("five more minutes", "5 more minutes"):
+            self.alerts[-1].snooze()
+            return True
+        if t in DISMISS:
+            self.alerts[-1].done()
+            return True
+        return False
+
+    def refresh_pills(self):
+        store = self.brain.reminders
+        items = store.active()
+        timers = [r for r in items if r.kind == "timer"][:3]
+        nxt = next((r for r in items if r.kind != "timer"), None)
+        want = [("t:" + r.id) for r in timers]
+        if nxt and nxt.due - time.time() < 12 * 3600:
+            want.append("r:" + nxt.id)
+        if self._now_playing:
+            want.append("music")
+        sig = tuple(want)
+        if sig != self._pill_sig:
+            for p in self._pills.values():
+                p.destroy()
+            self._pills = {}
+            for key in want:
+                if key.startswith("t:"):
+                    r = store.get(key[2:])
+                    self._pills[key] = Pill(self.pill_row, "⏱", r.label if r and r.text else "Timer", "timer",
+                                            on_click=lambda: self.submit("how much time is left", "button"))
+                elif key.startswith("r:"):
+                    r = store.get(key[2:])
+                    self._pills[key] = Pill(self.pill_row, "⏰" if r and r.kind == "alarm" else "🔔",
+                                            (r.label if r else "")[:28], "reminder",
+                                            on_click=lambda: self.open_settings("Reminders"))
+                else:
+                    self._pills[key] = Pill(self.pill_row, "♪", "", "music",
+                                            on_click=lambda: self.submit("open spotify", "button"))
+                self._pills[key].pack(side="left", padx=(0, 8))
+            self._pill_sig = sig
+        from .. import reminders as R
+        now = time.time()
+        for key, pill in self._pills.items():
+            if key.startswith("t:"):
+                r = store.get(key[2:])
+                if r:
+                    pill.set(value=R.countdown(r.due - now))
+            elif key.startswith("r:"):
+                r = store.get(key[2:])
+                if r:
+                    pill.set(value=dt.datetime.fromtimestamp(r.due).strftime("%I:%M %p").lstrip("0").lower())
+            elif key == "music" and self._now_playing:
+                title, artist = self._now_playing
+                pill.set(text=title[:34], value=artist[:24])
+
+    def _poll_now_playing(self):
+        from ..tools.info import now_playing
+        try:
+            got = now_playing()
+        except Exception:
+            got = None
+        if got != self._now_playing:
+            self._now_playing = got
+
     # ================================================================ voice
     @property
     def speech_model(self) -> str:
@@ -446,6 +655,17 @@ class NovaApp(ctk.CTk):
     def voice_ready(self) -> bool:
         return voice_models.voice_ready(self.brain.data_path, self.speech_model)
 
+    def rebuild_speaker(self, announce: bool = False):
+        old = self.speaker
+        try:
+            old.stop()
+        except Exception:
+            pass
+        self.speaker = make_speaker(self.brain.cfg["voice"], self.brain.data_path)
+        if announce:
+            self.after(400, lambda: self._speak(f"Hi, I'm {self.name}. This is my new voice."))
+        self.set_ai_status(self.ai_ready, self.ai_message)
+
     def transcriber(self) -> SpeechRecognizer:
         """Fast + accurate Whisper models per the chosen mode (only the installed ones are used)."""
         data = self.brain.data_path
@@ -453,16 +673,12 @@ class NovaApp(ctk.CTk):
         def get(name):
             return Transcriber.shared(voice_models.whisper_dir(data, name)) \
                 if voice_models.whisper_installed(data, name) else None
-        quick = {"open_site", "open_app", "search", "youtube_search", "search_in", "media", "settings", "switch",
-                 "list_windows", "chat", "undo", "extract_latest_zip", "open_folder", "find_files",
-                 "media_site", "spotify_play", "spotify_control", "youtube_play", "stream_play", "pick_on_page",
-                 "video_control", "correction", "teach"}
 
         def is_simple(text):
             from ..parser import parse
             from ..voice import split_wake
             found, rest = split_wake(text)
-            return parse(rest if found else text, self.brain.cfg, catalog=self.brain.catalog).kind in quick
+            return parse(rest if found else text, self.brain.cfg, catalog=self.brain.catalog).kind in QUICK_INTENTS
         return SpeechRecognizer(get("base.en"), get("small.en"), self.speech_model, is_simple)
 
     def _preload_speech(self):
@@ -471,6 +687,9 @@ class NovaApp(ctk.CTk):
     def speech_prompt(self) -> str:
         cfg = self.brain.cfg
         names = list(self.brain.vocab.names[:45])            # songs, artists, shows you've used - newest first
+        who = self.brain.memory.user_name
+        if who:
+            names.insert(0, who)
         names += list(cfg["sites"]) + [a for s in cfg["sites"].values() for a in s.get("aliases", [])]
         names += list(cfg["apps"])
         try:
@@ -481,6 +700,8 @@ class NovaApp(ctk.CTk):
 
     def _show_heard(self, text, accepted=True):
         self.heard.configure(text=f"“{text}”", text_color=T.TEXT if accepted else T.FAINT)
+        if not self.heard.winfo_ismapped():
+            self.heard.pack(fill="x", pady=(2, 0), before=self.status)
 
     def _level(self, level, speaking):
         self.star.set_level(level if speaking else level * 0.4)
@@ -489,8 +710,10 @@ class NovaApp(ctk.CTk):
         if self._listening:
             return
         if not self.voice_ready:
-            self.show_reply("To talk to me, download the free speech models in Setup → Voice.", "info", [], speak=False)
-            return self.open_help("Setup")
+            self.show_reply("To talk to me, download the free speech models in Settings → Listening.", "info", [],
+                            speak=False)
+            return self.open_settings("Listening")
+        sound.play("listen")
         if self.handsfree:
             self.handsfree.expect_followup(8)
             self.status.configure(text="Listening… go ahead", text_color=T.CYAN)
@@ -532,13 +755,48 @@ class NovaApp(ctk.CTk):
             self._show_heard(text)
             self.submit(text, source="voice")
 
+    def _open_followup(self):
+        """After answering something you said: keep listening a few seconds, no "Nova" needed."""
+        if not (self.handsfree and self.brain.cfg["voice"].get("follow_up", True)) or self.pending or self.alerts:
+            return
+        self.handsfree.expect_followup(FOLLOW_UP_SECONDS, conversational=True)
+        self.status.configure(text="Still listening… just keep talking", text_color=T.CYAN)
+        self.star.set_state("listening")
+        self.after(FOLLOW_UP_SECONDS * 1000 + 300, self._idle)
+
+    def _accept_followup(self, text: str) -> bool:
+        """In the follow-up window, only real requests count - not chatter in the room."""
+        from ..parser import parse
+        words = text.split()
+        if len(words) < 2 and text.lower().strip(" .!") not in ("stop", "pause", "next", "thanks", "louder", "quieter"):
+            return False
+        kind = parse(text, self.brain.cfg, catalog=self.brain.catalog).kind
+        return kind != "unknown" or (self.ai_ready and len(words) >= 3)
+
+    def _barge(self, cmd):
+        """You cut in while Nova was talking."""
+        self.speaker.stop_talking()
+        self._followup_after_speech = False
+        if cmd:
+            self._show_heard(cmd)
+            self.submit(cmd, source="voice")
+        else:
+            if self.busy:
+                self.stop_task(pause=False)
+            if self.handsfree:
+                self.handsfree.expect_followup(6)
+            self.status.configure(text="Okay. Listening…", text_color=T.CYAN)
+            self.star.set_state("listening")
+            self.after(6300, self._idle)
+
     def toggle_hands_free(self):
         if self.hands_free_on.get():
             if not self.voice_ready:
                 self.hands_free_on.set(False)
-                self.show_reply("Hands-free needs the free speech models first. I opened Setup → Voice.", "info", [],
-                                speak=False)
-                return self.open_help("Setup")
+                self.show_reply("Hands-free needs the free speech models first. I opened Settings → Listening.", "info",
+                                [], speak=False)
+                return self.open_settings("Listening")
+            vcfg = self.brain.cfg["voice"]
             self.handsfree = HandsFree(
                 voice_models.model_dir(self.brain.data_path),
                 on_command=lambda t: self.after(0, lambda: self.submit(t, source="voice")),
@@ -550,7 +808,10 @@ class NovaApp(ctk.CTk):
                 on_state=lambda st: self.after(0, lambda: self._hf_state(st)),
                 is_muted=lambda: self.speaker.speaking.is_set(),
                 is_busy=lambda: self.busy,
-                transcriber=self.transcriber(), prompt=self.speech_prompt)
+                transcriber=self.transcriber(), prompt=self.speech_prompt,
+                barge_in=vcfg.get("barge_in", True), spoken=lambda: self.speaker.current_text,
+                on_barge=lambda cmd: self.after(0, lambda: self._barge(cmd)),
+                accept_followup=self._accept_followup)
             self.handsfree.start()
             self.status.configure(text="Starting hands-free…", text_color=T.CYAN)
         else:
@@ -565,14 +826,16 @@ class NovaApp(ctk.CTk):
             return
         if st == "ready" and not self.busy and not self.pending:
             if self.status.cget("text").startswith("Starting"):
-                self.show_reply(f"Hands-free is on. Start with “{self.name}”, like “{self.name}, open YouTube”.",
+                self.show_reply(f"Hands-free is on. Start with “{self.name}”, like “{self.name}, what's the weather?”",
                                 "info", [], speak=False)
-            self._idle()
+            if not self.status.cget("text").startswith("Still listening"):
+                self._idle()
         elif st == "transcribing" and not self.busy:
             self.star.set_state("transcribing")
             self.status.configure(text="Understanding…", text_color=T.CYAN)
 
     def _on_wake(self):
+        sound.play("listen")
         self.star.set_state("wake")
         self.status.configure(text="Yes? Listening for your command…", text_color=T.CYAN)
         self.after(8000, self._idle)
@@ -583,9 +846,90 @@ class NovaApp(ctk.CTk):
         self.show_reply(msg, "info", [], speak=False)
         self._idle()
 
+    # ================================================================ talk shortcut + tray
+    def hotkey_label(self) -> str:
+        from ..hotkey import LABELS
+        return LABELS.get(self.brain.cfg["voice"].get("hotkey", "ctrl+alt+space"), "Ctrl+Alt+Space")
+
+    def hotkey_message(self) -> str:
+        if self._hotkey_error:
+            return self._hotkey_error + " Pick another one."
+        if self.brain.cfg["voice"].get("hotkey") == "off":
+            return "The talk shortcut is off."
+        return f"Press {self.hotkey_label()} anywhere to talk to Nova."
+
+    def apply_hotkey(self):
+        from ..hotkey import GlobalHotkey
+        if self.hotkey:
+            self.hotkey.stop()
+            self.hotkey = None
+        self._hotkey_error = None
+        combo = self.brain.cfg["voice"].get("hotkey", "ctrl+alt+space")
+        if combo == "off" or sys.platform != "win32":
+            return
+        hk = GlobalHotkey(combo, lambda: self.after(0, self.hotkey_pressed))
+        if hk.start():
+            self.hotkey = hk
+        else:
+            self._hotkey_error = hk.error
+
+    def hotkey_pressed(self):
+        if self.alerts:
+            return self.alerts[-1].done()
+        if self.speaker.speaking.is_set():
+            self.speaker.stop_talking()
+        self.start_listening()
+
+    def _start_tray(self):
+        from .tray import Tray
+        self.tray = Tray(self, self._icon_png)
+        self.tray.start()
+
+    def show_window(self):
+        self._hidden = False
+        self.deiconify()
+        self.lift()
+        try:
+            self.focus_force()
+        except tk.TclError:
+            pass
+
+    def _on_close(self):
+        if self.brain.cfg.get("ui", {}).get("close_to_tray", True) and self.tray and self.tray.ok:
+            self.withdraw()
+            self._hidden = True
+            if not self._told_tray:
+                self._told_tray = True
+                self.tray.notify(self.name, "I'm still here, by the clock - your timers and the talk shortcut keep "
+                                            "working. Right-click the star icon to quit.")
+            return
+        self.quit_app()
+
+    def quit_app(self):
+        if self.pending:
+            self.answer_pending(False if self.pending["type"] == "confirm" else None, "button")
+        if self.handsfree:
+            self.handsfree.stop()
+        if self.hotkey:
+            self.hotkey.stop()
+        try:
+            self.speaker.stop()
+        except Exception:
+            pass
+        if self.tray:
+            self.tray.stop()
+        try:
+            self.brain.shutdown()
+        except Exception:
+            pass
+        self.destroy()
+
     # ================================================================ status
     def _idle(self):
         if self.busy or self.pending or self._listening:
+            return
+        if self.handsfree and self.handsfree.listening_for_anything() and \
+                self.status.cget("text").startswith(("Still listening", "Okay. Listening", "Listening… go ahead")):
             return
         self.star.set_level(0)
         if self.brain.guard.paused or self.brain.elevated:
@@ -631,8 +975,14 @@ class NovaApp(ctk.CTk):
         if getattr(self, "_ai_recheck", None):
             self.after_cancel(self._ai_recheck)
         self._ai_recheck = self.after(30_000 if not ok else 300_000, self.check_ai)
-        self.voice_label.configure(text="Voice: ready" if self.voice_ready else "Voice: not set up",
-                                   text_color=T.OK if self.voice_ready else T.WARN)
+        if not self.voice_ready:
+            self.voice_label.configure(text="Voice: not set up", text_color=T.WARN)
+        else:
+            from ..voice.tts import VOICES
+            neural = getattr(self.speaker, "neural", False)
+            v = self.brain.cfg["voice"].get("voice", "george")
+            self.voice_label.configure(text=f"Voice: {VOICES[v][1]}" if neural and v in VOICES else "Voice: ready",
+                                       text_color=T.OK)
 
     def refresh_security_ui(self):
         g = self.brain.guard
@@ -669,15 +1019,44 @@ class NovaApp(ctk.CTk):
                         else "Resumed. Ready when you are.", "info", [], speak=False)
 
     def open_help(self, tab="What I can do"):
+        if tab == "Setup":
+            return self.open_settings()
         if self._help is not None and self._help.winfo_exists():
             self._help.destroy()
         self._help = HelpWindow(self, tab)
 
-    def open_settings(self):
+    def open_settings(self, section: str = "Voice"):
+        from .settings import SettingsWindow
+        if self._settings is not None and self._settings.winfo_exists():
+            self._settings.show(section)
+            self._settings.lift()
+            return
+        self._settings = SettingsWindow(self, section)
+
+    def open_settings_file(self):
         if hasattr(os, "startfile"):
             os.startfile(config_path())  # type: ignore[attr-defined]
         self.show_reply("I opened the settings file. Save it, then choose Reload settings from the ⋯ menu. "
                         "You'll be asked to approve the changes.", "info", [], speak=False)
+
+    def open_link(self, url: str):
+        import webbrowser
+        webbrowser.open(url)
+
+    def open_in_nova_browser(self, url):
+        def work():
+            try:
+                self.brain.browser_session.goto(url)
+            except Exception as e:
+                msg = f"I couldn't open my browser ({e})."
+                self.after(0, lambda: self.show_reply(msg, "info", [], speak=False))
+        threading.Thread(target=work, daemon=True).start()
+
+    def _save_pref(self, section, key, value):
+        try:
+            self.brain.save_pref(section, key, value)
+        except Exception:
+            pass
 
     def reload_settings(self):
         if self.busy:
@@ -702,27 +1081,15 @@ class NovaApp(ctk.CTk):
         if hasattr(os, "startfile") and os.path.exists(self.brain.audit.path):
             os.startfile(self.brain.audit.path)  # type: ignore[attr-defined]
 
-    def _on_close(self):
-        if self.pending:
-            self.answer_pending(False if self.pending["type"] == "confirm" else None, "button")
-        if self.handsfree:
-            self.handsfree.stop()
-        self.speaker.stop()
-        try:
-            self.brain.shutdown()
-        except Exception:
-            pass
-        self.destroy()
 
-
-def run():
+def run(start_hidden: bool = False):
     lock = SingleInstance(data_dir())
     if not lock.acquire():
         tk.Tk().withdraw()
-        messagebox.showinfo("Nova", "Nova is already running.")
+        messagebox.showinfo("Nova", "Nova is already running - look for the star by the clock.")
         return
     try:
         cfg, warnings = load_config()
-        NovaApp(cfg, warnings).mainloop()
+        NovaApp(cfg, warnings, start_hidden=start_hidden).mainloop()
     finally:
         lock.release()

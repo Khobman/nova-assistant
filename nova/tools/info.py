@@ -4,7 +4,7 @@ import datetime as dt
 import re
 
 from ..security.policy import Tier
-from .base import ActionPlan, Context, Tool, ToolError, ToolResult
+from .base import ActionPlan, Tool, ToolError, ToolResult
 
 
 # ------------------------------------------------------------------ screen

@@ -61,7 +61,7 @@ class SetTimer(Tool):
         label = re.sub(r"\btimer\b", "", label, flags=re.I).strip()
 
         def run():
-            r = store.add("timer", store.clock() + secs, label.capitalize(), duration=secs)
+            store.add("timer", store.clock() + secs, label.capitalize(), duration=secs)
             what = f"{label} timer" if label else "Timer"
             return ToolResult(f"{what.capitalize()} set for {R.friendly_duration(secs)}.", speak=None)
         return _guard_plan(ActionPlan(f"Timer: {R.friendly_duration(secs)}", run, signature=f"timer|{secs}|{label}"),
