@@ -95,6 +95,8 @@ class SpeechRecognizer:
     fast                always the fast model
     """
     UNSURE = -0.2
+    LONG_SECONDS = 3.2           # longer sentences go straight to the accurate model
+    ACCURATE_BEAM = 3            # measured on real recordings: beam 2-5 all fixed the fast model's slips; 3 for margin
 
     def __init__(self, fast: "Transcriber | None", accurate: "Transcriber | None", mode: str = "auto",
                  is_simple=lambda text: True):
@@ -117,16 +119,18 @@ class SpeechRecognizer:
 
     def transcribe_detail(self, pcm: bytes, prompt: str = "") -> tuple[str, float]:
         first = self.fast if self.mode in ("auto", "base.en") and self.fast else self.accurate or self.fast
+        if self.mode == "auto" and self.accurate is not None and len(pcm) > self.LONG_SECONDS * 32000:
+            first = self.accurate                  # a long sentence would get the accurate pass anyway: go straight there
         if first is None:
             self.error = "The speech model isn't installed (Settings → Listening)."
             return "", -9.0
-        text, conf = first.transcribe_detail(pcm, prompt, beam_size=5 if first is self.accurate else 1)
+        text, conf = first.transcribe_detail(pcm, prompt, beam_size=self.ACCURATE_BEAM if first is self.accurate else 1)
         self.last_model = "fast" if first is self.fast else "accurate"
         self.error = first.error
         if self.mode == "auto" and first is self.fast and self.accurate is not None:
             long = len(text.split()) >= 7          # long sentences are where the fast model slips ("search for her how...")
             if not text or conf < self.UNSURE or long or not self.is_simple(text):
-                better, bconf = self.accurate.transcribe_detail(pcm, prompt, beam_size=5)
+                better, bconf = self.accurate.transcribe_detail(pcm, prompt, beam_size=self.ACCURATE_BEAM)
                 if better:
                     text, conf, self.last_model = better, bconf, "accurate"
         return text, conf
