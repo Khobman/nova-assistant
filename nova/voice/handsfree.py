@@ -32,6 +32,7 @@ GATE_GRAMMAR = ["nova", "hey nova", "okay nova", "noah", "over", "stop", "cancel
 GATE_HITS = {"nova", "noah", "over", "stop", "cancel"}
 SAMPLE_RATE = 16000
 CAPTURE_SECONDS = 8.0
+QUICK_SECONDS = 2.2              # the "did you say Nova?" check listens to this much of each sentence
 
 
 def split_wake(text: str) -> tuple[bool, str]:
@@ -239,7 +240,7 @@ class HandsFree:
 
     def _handle_audio(self, pcm: bytes, gate_model=None) -> None:
         direct = self.listening_for_anything()
-        heard_wake = False
+        heard_wake, head = False, ""
         if not direct:
             # Cheap check first: the fast model on the first ~2 seconds. Only "Nova ..." goes further.
             head = self._quick(pcm)
@@ -249,7 +250,9 @@ class HandsFree:
             if not heard_wake:
                 return
         self.on_state and self.on_state("transcribing")
-        text = self.transcriber.transcribe(pcm, self.prompt())
+        short = not direct and len(pcm) <= QUICK_SECONDS * SAMPLE_RATE * 2 and head and len(head.split()) <= 6
+        # A short sentence was already fully heard by the quick check - no need to listen to it twice.
+        text = head if short else self.transcriber.transcribe(pcm, self.prompt())
         self.on_state and self.on_state("ready")
         if not text:
             return

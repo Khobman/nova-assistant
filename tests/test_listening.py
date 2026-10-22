@@ -85,5 +85,32 @@ def test_handsfree_needs_nova_then_transcribes(monkeypatch):
     hf = HandsFree(None, on_command=got.append, transcriber=t)
     hf._handle_audio(b"we should get pizza tonight")
     assert got == [] and t.full_calls == 0              # no "Nova": only the cheap check ran
-    hf._handle_audio(b"Noah, play Drake")
-    assert got == ["play drake"] and t.full_calls == 1
+    hf._handle_audio(b"Noah, play Drake")                # short: the quick check already heard all of it
+    assert got == ["play drake"] and t.full_calls == 0
+    hf._handle_audio(b"Noah, play Drake" + b" " * 80000)   # longer than the quick check: listened to in full
+    assert got[-1] == "play drake" and t.full_calls == 1
+
+
+def test_long_commands_get_the_accurate_pass_and_short_ones_aren_heard_twice():
+    from nova.voice.handsfree import HandsFree
+    from nova.voice.stt import SpeechRecognizer
+
+    class M:
+        def __init__(self, text, conf=-0.05):
+            self.text, self.conf, self.calls, self.error = text, conf, 0, None
+
+        def load(self):
+            return True
+
+        def transcribe_detail(self, pcm, prompt="", beam_size=None, max_tokens=96):
+            self.calls += 1
+            return self.text, self.conf
+    fast, acc = M("Nova, search for her how to solve quadratic equations"), M("Nova, search for how to solve quadratic equations")
+    r = SpeechRecognizer(fast, acc, "auto")
+    assert r.transcribe(b"x") == "Nova, search for how to solve quadratic equations" and acc.calls == 1
+    fast2, acc2 = M("Nova, open YouTube"), M("x")
+    r2 = SpeechRecognizer(fast2, acc2, "auto")
+    got = []
+    hf = HandsFree(None, on_command=got.append, transcriber=r2)
+    hf._handle_audio(b"\0" * 32000)                      # 1 second: the quick check is the whole sentence
+    assert got == ["open youtube"] and fast2.calls == 1 and acc2.calls == 0

@@ -124,7 +124,8 @@ class SpeechRecognizer:
         self.last_model = "fast" if first is self.fast else "accurate"
         self.error = first.error
         if self.mode == "auto" and first is self.fast and self.accurate is not None:
-            if not text or conf < self.UNSURE or not self.is_simple(text):
+            long = len(text.split()) >= 7          # long sentences are where the fast model slips ("search for her how...")
+            if not text or conf < self.UNSURE or long or not self.is_simple(text):
                 better, bconf = self.accurate.transcribe_detail(pcm, prompt, beam_size=5)
                 if better:
                     text, conf, self.last_model = better, bconf, "accurate"
@@ -135,7 +136,7 @@ class SpeechRecognizer:
         t = self.fast or self.accurate
         if t is None:
             return ""
-        return t.transcribe_detail(pcm[: int(seconds * 16000) * 2], prompt, beam_size=1, max_tokens=12)[0]
+        return t.transcribe_detail(pcm[: int(seconds * 16000) * 2], prompt, beam_size=1, max_tokens=24)[0]
 
 
 # Whisper sometimes "hears" these in silence or noise.
