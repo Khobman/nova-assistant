@@ -270,7 +270,8 @@ class Assistant:
         if task.source == "voice":
             self.last_voice = heard
         if intent.kind == "chat":
-            return channel.say(self._chat(intent.target), kind="help" if intent.target == "help" else "reply")
+            return channel.say(self._chat(intent.target), kind=intent.target if intent.target in ("help", "updates")
+                               else "reply")
 
         if intent.kind == "recall" and intent.target == "name":
             name = self.memory.user_name
@@ -349,7 +350,7 @@ class Assistant:
         if (section, key) not in (("weather", "city"), ("weather", "units"), ("voice", "voice"), ("voice", "speed"),
                                   ("voice", "engine"), ("voice", "follow_up"), ("voice", "barge_in"),
                                   ("voice", "hotkey"), ("voice", "speech_model"), ("voice", "speak_replies"),
-                                  ("voice", "hands_free"), ("ui", "start_with_windows"), ("ui", "close_to_tray"),
+                                  ("voice", "hands_free"), ("ui", "start_with_windows"), ("ui", "close_to_tray"), ("ui", "check_updates"),
                                   ("ai", "vision_model")):
             raise ValueError(f"{section}.{key} can't be changed this way.")
         self.cfg.setdefault(section, {})[key] = value
@@ -591,4 +592,7 @@ class Assistant:
             return "Anytime!"
         if topic == "help":
             return "Opening the Help guide - it lists everything I can do, with examples."
+        if topic == "updates":
+            from .version import __version__
+            return f"You have Nova {__version__}. I opened Settings → Updates - installing an update needs your click."
         return "Hi!"

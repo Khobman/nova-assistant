@@ -16,4 +16,5 @@ pywin32>=306; sys_platform == "win32"              # reading the Start menu's ap
 kokoro-onnx>=0.6,<0.7          # Nova's natural voice (open Kokoro model, runs on the CPU, offline)
 onnxruntime>=1.20,<2           # runs the voice model
 pystray>=0.19,<0.20            # the tray icon (Nova keeps running so timers and reminders go off)
+cryptography>=42,<47          # checks the signature on updates
 pyinstaller>=6.0,<7

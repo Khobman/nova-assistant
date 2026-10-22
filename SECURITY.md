@@ -1,4 +1,4 @@
-# Nova Security Design (v0.6)
+# Nova Security Design
 
 This file explains what Nova protects against, how, and what it does **not**
 protect against. Read it before adding features: every new feature must follow
@@ -183,6 +183,19 @@ The packaged app tells Windows to load DLLs from its own folder, and Windows han
 program it starts. Every launch (apps, Chrome, Spotify, Ollama, Nova's browser driver, files and links) goes
 through `nova/proc.py: clean_launch()`, which switches it off for that moment - so other programs never load
 Nova's copies of system libraries. A test fails if any launch skips it.
+
+### 6d8. Updates (v0.7)
+Nova looks for updates only in the public `Khobman/nova-releases` repo, which holds nothing but installers.
+Each release has `latest.json` (version, installer name, size, SHA-256, notes) and `latest.json.sig`, an
+Ed25519 signature made by the release pipeline with a private key kept only in its secrets. Installed Nova
+has the public key built in (`nova/updater.py`) and refuses a manifest whose signature doesn't match, whose
+version isn't newer than its own (no downgrades), or whose installer name is unexpected. The installer is
+downloaded only from that repo's release for that version over https (every redirect is checked against
+GitHub's own hosts), must match the signed size and SHA-256 exactly, and is re-checked right before it runs.
+Installing is never a tool: the AI, voice commands and web pages can't start it - only your click on Install.
+The installer is per-user (no administrator rights) and never touches `%APPDATA%\Nova`.
+If the signing key is ever lost or leaked: make a new key, put its public half in `nova/updater.py`, and
+install that version by hand once (copies with the old key will refuse releases signed with the new one).
 
 ### 6e. Speech models and the natural voice — T19
 Every Whisper file is pinned to a SHA-256 fingerprint and exact size in the code, from a pinned repository

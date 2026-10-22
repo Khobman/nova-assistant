@@ -1,0 +1,124 @@
+name: release
+# Runs on every push to main. If nova/version.py has a version that isn't tagged yet, it builds Nova, makes the
+# installer, signs the update manifest, tags the commit and publishes the release - here (private, for the record)
+# and in the public Khobman/nova-releases repo (where installed copies of Nova look for updates).
+#
+# Secrets (Settings -> Secrets and variables -> Actions):
+#   NOVA_SIGNING_KEY     the private update-signing key (required)
+#   NOVA_RELEASES_TOKEN  a fine-grained token with Contents: read & write on Khobman/nova-releases (to publish there)
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: release
+  cancel-in-progress: false
+
+jobs:
+  history:
+    # Tags (and simple release pages) for versions made before the pipeline existed.
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Tag past versions
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          while read -r tag sha; do
+            [ -z "$tag" ] && continue
+            case "$tag" in \#*) continue;; esac
+            if ! git ls-remote --exit-code --tags origin "refs/tags/$tag" >/dev/null; then
+              gh api -X POST "repos/${GITHUB_REPOSITORY}/git/refs" -f ref="refs/tags/$tag" -f sha="$(git rev-parse "$sha")" >/dev/null
+              echo "tagged $tag"
+            fi
+            if ! gh release view "$tag" >/dev/null 2>&1; then
+              v="${tag#v}"
+              awk -v v="$v" '$0 ~ "^## \\[" v "\\]" {on=1; next} /^## \[/ {on=0} on' CHANGELOG.md > notes.md
+              gh release create "$tag" --title "Nova $v" --notes-file notes.md --verify-tag >/dev/null && echo "release page $tag"
+            fi
+          done < .github/version-history.txt
+
+  release:
+    needs: history
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Is this version new?
+        id: v
+        shell: bash
+        run: |
+          v=$(python -c "import re;print(re.search(r'\"(.+?)\"', open('nova/version.py').read()).group(1))")
+          echo "version=$v" >> "$GITHUB_OUTPUT"
+          if git ls-remote --exit-code --tags origin "refs/tags/v$v" >/dev/null; then
+            echo "new=false" >> "$GITHUB_OUTPUT"; echo "v$v is already released - nothing to do."
+          else
+            echo "new=true" >> "$GITHUB_OUTPUT"; echo "Releasing v$v"
+          fi
+      - uses: actions/setup-python@v5
+        if: steps.v.outputs.new == 'true'
+        with:
+          python-version: "3.13"
+      - name: Install
+        if: steps.v.outputs.new == 'true'
+        run: pip install -r requirements-dev.txt
+      - name: Tests
+        if: steps.v.outputs.new == 'true'
+        run: python -m pytest -q -p no:cacheprovider
+      - name: Build Nova.exe
+        if: steps.v.outputs.new == 'true'
+        run: python tools/build_exe.py
+      - name: Self-test the build
+        if: steps.v.outputs.new == 'true'
+        shell: pwsh
+        run: |
+          $p = Start-Process -FilePath dist\Nova\Nova.exe -ArgumentList '--selftest', "$env:RUNNER_TEMP\selftest.json" -Wait -PassThru
+          Get-Content "$env:RUNNER_TEMP\selftest.json"
+          exit $p.ExitCode
+      - name: Build the installer
+        if: steps.v.outputs.new == 'true'
+        shell: pwsh
+        run: |
+          $iscc = "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe"
+          if (-not (Test-Path $iscc)) { choco install innosetup --no-progress -y | Out-Null }
+          & $iscc /Q "/DAppVersion=${{ steps.v.outputs.version }}" installer\nova.iss
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          Get-Item dist\Nova-Setup-*.exe | Select Name, Length
+      - name: Sign the update manifest
+        if: steps.v.outputs.new == 'true'
+        env:
+          NOVA_SIGNING_KEY: ${{ secrets.NOVA_SIGNING_KEY }}
+        run: python tools/release_manifest.py dist/Nova-Setup-${{ steps.v.outputs.version }}.exe dist/release
+      - name: Tag and release here
+        if: steps.v.outputs.new == 'true'
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          v=${{ steps.v.outputs.version }}
+          gh release create "v$v" "dist/Nova-Setup-$v.exe" dist/release/latest.json dist/release/latest.json.sig \
+            --target "$GITHUB_SHA" --title "Nova $v" --notes-file dist/release/release-notes.md
+      - name: Publish to nova-releases (where Nova looks for updates)
+        if: steps.v.outputs.new == 'true'
+        shell: bash
+        env:
+          GH_TOKEN: ${{ secrets.NOVA_RELEASES_TOKEN }}
+        run: |
+          if [ -z "$GH_TOKEN" ]; then echo "::warning::NOVA_RELEASES_TOKEN isn't set, so installed copies won't see v${{ steps.v.outputs.version }} yet."; exit 0; fi
+          v=${{ steps.v.outputs.version }}
+          R=Khobman/nova-releases
+          # A brand-new empty repo needs one commit before it can have releases.
+          if ! gh api "repos/$R/contents/README.md" >/dev/null 2>&1; then
+            printf '# Nova releases\n\nInstallers for Nova, the personal desktop assistant. Download the newest **Nova-Setup-x.y.z.exe** under Releases and run it. Nova then updates itself.\n' > README.md
+            gh api -X PUT "repos/$R/contents/README.md" -f message="Nova releases" -f content="$(base64 -w0 README.md)" \
+              -f "committer[name]=Nova release bot" -f "committer[email]=nova-release-bot@users.noreply.github.com" >/dev/null
+          fi
+          gh release create "v$v" "dist/Nova-Setup-$v.exe" dist/release/latest.json dist/release/latest.json.sig \
+            -R "$R" --title "Nova $v" --notes-file dist/release/release-notes.md --latest

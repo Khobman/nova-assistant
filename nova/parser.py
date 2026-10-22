@@ -129,6 +129,10 @@ def _parse(text: str, cfg: dict, catalog=None) -> Intent:
         return Intent("chat", "time")
     if re.fullmatch(r"(what('s| is) )?(today'?s |the )?date( today)?|what day is (it|today)", t):
         return Intent("chat", "date")
+    if re.fullmatch(r"(?:check for|look for|are there(?: any)?|is there an?|any|get|install|download)(?: new)? updates?"
+                    r"(?: for nova)?|update (?:yourself|nova)|(?:what|which) version (?:are you|is this|of nova is this)|"
+                    r"(?:are you|is nova) up to date", t):
+        return Intent("chat", "updates")
     if t in ("thanks", "thank you", "thank you nova", "thanks nova", "cool", "nice", "great", "perfect"):
         return Intent("chat", "thanks")
 

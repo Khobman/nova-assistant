@@ -1,0 +1,10 @@
+# tag  commit   (versions made before the release pipeline; newer versions are tagged automatically)
+v0.1   2292818
+v0.2   f0d7a0c
+v0.3   6e69bd6
+v0.3.2 960f62f
+v0.3.3 578512d
+v0.4   b9bce5d
+v0.5   017e161
+v0.5.1 d43e198
+v0.6   62e4a14

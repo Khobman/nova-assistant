@@ -17,7 +17,7 @@ from . import theme as T
 from .widgets import Toggle
 
 SECTIONS = ["Voice", "Listening", "Screen", "AI brain", "Reminders", "Memory", "Accounts", "Weather",
-            "Nova's browser", "Startup"]
+            "Nova's browser", "Startup", "Updates"]
 VISION_MODELS = [("qwen3-vl:4b-instruct", "Quick", "3.3 GB, good for errors, pages and text"),
                  ("qwen3-vl:8b-instruct", "Sharper", "6.1 GB, better with small text and charts, a bit slower")]
 AI_MODELS = [("qwen2.5:3b", "8 GB RAM", "Fastest, simplest"),
@@ -66,7 +66,7 @@ class SettingsWindow(ctk.CTkToplevel):
             b.configure(fg_color=T.CARD if n == name else "transparent", text_color=T.TEXT if n == name else T.MUTED)
         for p in self._pages.values():
             p.pack_forget()
-        if name not in self._pages or name in ("Reminders", "Memory"):
+        if name not in self._pages or name in ("Reminders", "Memory", "Updates"):
             if name in self._pages:
                 self._pages[name].destroy()
             page = ctk.CTkScrollableFrame(self.body, fg_color=T.NIGHT, scrollbar_button_color=T.CARD)
@@ -660,3 +660,52 @@ class SettingsWindow(ctk.CTkToplevel):
         Toggle(box, "Start with Windows", "Nova starts quietly in the tray when you sign in.",
                tray.start_with_windows_enabled(), startup).pack(fill="x", padx=16, pady=6)
         status.pack(fill="x", padx=16, pady=(0, 12))
+
+    # ================================================================ Updates
+    def _page_updates(self, f):
+        from .. import updater
+        from ..version import __version__
+        self._title(f, "Updates", f"You have Nova {__version__}. New versions are signed - Nova only installs an update "
+                    "that carries its own signature, downloaded from GitHub. Installing always needs your click.")
+        box = self._group(f)
+        self.up_status = self._status(box, "")
+        self.up_notes = ctk.CTkLabel(box, text="", font=(T.FONT, 12), text_color=T.MUTED, anchor="w", justify="left",
+                                     wraplength=620)
+        row = ctk.CTkFrame(box, fg_color="transparent")
+        row.pack(fill="x", padx=16, pady=(6, 14), side="bottom")
+        self.up_install = self._button(row, "Install", self.app.install_update, width=120)
+        self.up_check = self._button(row, "Check now", self._check_updates, primary=False, width=120)
+        self.up_check.pack(side="left")
+        self._button(row, "All versions", lambda: self.app.open_link(
+            f"https://github.com/{updater.RELEASES_REPO}/releases"), primary=False, width=120).pack(side="left", padx=8)
+        if self.app.pending_update is not None:
+            self._show_update(self.app.pending_update, None)
+        else:
+            self._set_status(self.up_status, "Press Check now to look for a new version.")
+        box2 = self._group(f)
+        Toggle(box2, "Check for updates automatically", "Once a day, quietly. You'll see a banner when one is ready.",
+               self.brain.cfg.get("ui", {}).get("check_updates", True),
+               lambda on: self._pref("ui", "check_updates", bool(on))).pack(fill="x", padx=16, pady=12)
+        if not updater.installed_copy():
+            ctk.CTkLabel(f, text="This copy of Nova runs from a build folder. Installing an update installs Nova "
+                         "properly (Start menu, uninstaller) - after that you can delete the build folder.",
+                         font=(T.FONT, 12), text_color=T.MUTED, anchor="w", justify="left", wraplength=640
+                         ).pack(fill="x", padx=18, pady=(10, 0))
+
+    def _check_updates(self):
+        self.up_check.configure(state="disabled", text="Checking…")
+        self._set_status(self.up_status, "Checking GitHub for a newer version…")
+        self.app.check_updates(lambda up, err: self._ui(lambda: self._show_update(up, err)))
+
+    def _show_update(self, up, err):
+        from ..version import __version__
+        self.up_check.configure(state="normal", text="Check now")
+        if err:
+            self._set_status(self.up_status, err, False)
+        elif up is None:
+            self._set_status(self.up_status, f"You're up to date (Nova {__version__}).", True)
+        else:
+            self._set_status(self.up_status, f"Nova {up.version} is ready to install.", True)
+            self.up_notes.configure(text=up.notes or "")
+            self.up_notes.pack(fill="x", padx=16, pady=(0, 6))
+            self.up_install.pack(side="left", padx=(0, 8), before=self.up_check)

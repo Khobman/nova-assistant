@@ -31,6 +31,7 @@ from ..config import config_path, data_dir, load_config
 from ..security import SingleInstance
 from ..voice import HandsFree, SpeechRecognizer, Transcriber, build_prompt, record_once
 from ..voice import models as voice_models
+from ..version import __version__ as VERSION
 from ..voice.tts import make_speaker
 from . import sound
 from . import theme as T
@@ -41,7 +42,6 @@ from .star import Star
 from .widgets import Chip, ConfirmCard, PictureCard, Pill, SourcesCard
 from ..proc import clean_launch
 
-VERSION = "0.6"
 CONFIRM_TIMEOUT = 60
 ASK_TIMEOUT = 120
 FOLLOW_UP_SECONDS = 7
@@ -159,6 +159,9 @@ class NovaApp(ctk.CTk):
         self._start_tray()
         self.after(300, lambda: self._startup(warnings + self.brain.folder_warnings))
         self.after(1000, self._tick)
+        self.pending_update: object | None = None              # a newer signed release, once found
+        self._update_busy = False
+        self.after(20_000, self._auto_check_updates)
         if vcfg.get("hands_free") and self.voice_ready:
             self.after(800, lambda: (self.hands_free_on.set(True), self.toggle_hands_free()))
         elif self.voice_ready:
@@ -262,7 +265,18 @@ class NovaApp(ctk.CTk):
             ctk.CTkLabel(self, text="Nova is running as Administrator, so every action is switched off. "
                                     "Close it and open it normally.", fg_color=T.DANGER_BG, corner_radius=10,
                          text_color=T.DANGER, font=(T.FONT, 13)).pack(fill="x", padx=22, pady=(8, 0), ipady=8)
-        ctk.CTkFrame(self, height=1, fg_color=T.LINE).pack(fill="x", padx=22, pady=(12, 0))
+        self.update_bar = ctk.CTkFrame(self, fg_color=T.GOLD_SOFT, corner_radius=12)
+        self.update_label = ctk.CTkLabel(self.update_bar, text="", text_color=T.TEXT, font=(T.FONT, 13), anchor="w")
+        self.update_label.pack(side="left", padx=14, pady=8, fill="x", expand=True)
+        self.update_btn = ctk.CTkButton(self.update_bar, text="Install", width=96, height=30, corner_radius=15,
+                                        fg_color=T.GOLD, hover_color=T.GOLD_HOVER, text_color=T.GOLD_INK,
+                                        font=(T.FONT, 12, "bold"), command=self.install_update)
+        self.update_btn.pack(side="right", padx=(4, 10), pady=8)
+        ctk.CTkButton(self.update_bar, text="What's new", width=96, height=30, corner_radius=15, fg_color="transparent",
+                      border_width=1, border_color=T.LINE, hover_color=T.CARD, text_color=T.TEXT, font=(T.FONT, 12),
+                      command=lambda: self.open_settings("Updates")).pack(side="right", padx=4, pady=8)
+        self.hero_line = ctk.CTkFrame(self, height=1, fg_color=T.LINE)
+        self.hero_line.pack(fill="x", padx=22, pady=(12, 0))
         self._update_clock()
 
     def _build_chat(self):
@@ -414,6 +428,9 @@ class NovaApp(ctk.CTk):
     def show_reply(self, text, kind, sources, speak=True):
         if kind == "help":
             self.open_help()
+        if kind == "updates":
+            self.open_settings("Updates")
+            kind = "reply"
         self._bubble(text, kind={"alert": "alert", "info": "info", "warning": "warning"}.get(kind, "reply"))
         if sources:
             row = ctk.CTkFrame(self.chat, fg_color="transparent")
@@ -884,6 +901,81 @@ class NovaApp(ctk.CTk):
         self.handsfree = None
         self.show_reply(msg, "info", [], speak=False)
         self._idle()
+
+    # ================================================================ updates
+    def _auto_check_updates(self):
+        if self.brain.cfg.get("ui", {}).get("check_updates", True):
+            self.check_updates()
+        self.after(24 * 3600 * 1000, self._auto_check_updates)
+
+    def check_updates(self, on_done=None):
+        """Look for a newer signed release (in the background). on_done(update_or_None, error_or_None)."""
+        from .. import updater
+
+        def work():
+            try:
+                up, err = updater.check(), None
+            except updater.UpdateError as e:
+                up, err = None, str(e)
+            except Exception as e:
+                up, err = None, f"Couldn't check ({type(e).__name__})."
+            self.after(0, lambda: self._update_checked(up, err, on_done))
+        threading.Thread(target=work, daemon=True, name="nova-update-check").start()
+
+    def _update_checked(self, up, err, on_done):
+        if up is not None:
+            self.pending_update = up
+            self.update_label.configure(text=f"Nova {up.version} is ready to install.")
+            self.update_btn.configure(state="normal", text="Install")
+            if not self.update_bar.winfo_ismapped():
+                self.update_bar.pack(fill="x", padx=22, pady=(10, 0), before=self.hero_line)
+        if on_done:
+            on_done(up, err)
+
+    def install_update(self):
+        """Your click: download the signed installer, check it, close Nova, update, reopen."""
+        from .. import updater
+        up = self.pending_update
+        if up is None or self._update_busy:
+            return
+        if self.busy:
+            return self.show_reply("Let me finish the current task first, then click Install again.", "info", [],
+                                   speak=False)
+        if not messagebox.askyesno("Update Nova", f"Install Nova {up.version}?\n\nNova will close, update (about a "
+                                   "minute) and open again. Your settings, memories and reminders are kept.",
+                                   parent=self):
+            return
+        self._update_busy = True
+        self.update_btn.configure(state="disabled", text="Downloading…")
+
+        def progress(frac):
+            self.after(0, lambda: self.update_label.configure(text=f"Downloading Nova {up.version}… {int(frac * 100)}%"))
+
+        def work():
+            try:
+                path = updater.download(up, progress)
+                err = None
+            except updater.UpdateError as e:
+                path, err = None, str(e)
+            self.after(0, lambda: self._update_downloaded(path, err))
+        threading.Thread(target=work, daemon=True, name="nova-update-download").start()
+
+    def _update_downloaded(self, path, err):
+        from .. import updater
+        self._update_busy = False
+        if err:
+            self.update_label.configure(text=err)
+            self.update_btn.configure(state="normal", text="Try again")
+            return
+        self.update_label.configure(text=f"Installing Nova {self.pending_update.version}… Nova will reopen by itself.")
+        try:
+            updater.install(path, self.pending_update)
+        except (updater.UpdateError, OSError) as e:
+            self.update_label.configure(text=str(e))
+            self.update_btn.configure(state="normal", text="Try again")
+            return
+        self.brain.audit.write("update_started", version=self.pending_update.version)
+        self.after(800, self.quit_app)
 
     # ================================================================ talk shortcut + tray
     def hotkey_label(self) -> str:

@@ -45,6 +45,7 @@ DEFAULT_CONFIG = {
     "ui": {
         "close_to_tray": True,          # the X button hides Nova in the tray, so timers and reminders keep working
         "start_with_windows": False,    # start Nova (in the tray) when you sign in to Windows
+        "check_updates": True,          # look for a new version once a day (installing always needs your click)
     },
     "weather": {
         "city": "",                     # asked the first time you ask about the weather

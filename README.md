@@ -1,4 +1,4 @@
-# Nova — Personal Desktop Assistant (v0.6)
+# Nova — Personal Desktop Assistant
 
 A Windows assistant you can type to or talk to hands-free. It opens any app on
 your PC, searches inside apps and sites, navigates websites, presses buttons
@@ -35,13 +35,20 @@ Press **F1** (or **Help**) in the app for the full guide.
 | Files | "find my history essay", "extract the zip I just downloaded", "undo that" | Simple ones: no |
 | Hands-free | "Nova, open Spotify" | No (needs the free speech models) |
 
-## Build it (Windows)
+## Install
+
+Download the newest **Nova-Setup-x.y.z.exe** from **[github.com/Khobman/nova-releases/releases](https://github.com/Khobman/nova-releases/releases)**
+and run it. No administrator rights needed. After that Nova updates itself: it checks once a day and shows a
+banner when a new version is ready (or Settings → Updates → Check now). Every update is signed, and Nova
+refuses anything that doesn't carry its signature. Your settings, memories and reminders are kept.
+
+## Build it yourself (Windows)
 
 1. Install **Python 3.10+** from python.org (tick **"Add python.exe to PATH"**).
-2. Double-click **`build.bat`**. It installs packages, runs the security tests, builds, then self-checks the build.
-3. Your app is **`dist\Nova\Nova.exe`**. Keep the whole `Nova` folder together; make a desktop shortcut to the .exe.
+2. Double-click **`build.bat`**. It installs packages, runs the tests, builds, then self-checks the build.
+3. The app is **`dist\Nova\Nova.exe`**. Don't run Nova "as administrator" — it locks itself.
 
-`run_dev.bat` runs Nova from source; `run_tests.bat` runs the tests. Don't run Nova "as administrator" — it locks itself.
+Releasing a new version is described in **[RELEASING.md](RELEASING.md)**. All versions: **[CHANGELOG.md](CHANGELOG.md)**.
 
 ## One-time setup (Settings, top right)
 
@@ -136,11 +143,12 @@ tests/                  430+ tests incl. a real browser and prompt-injection att
 
 ## Version history
 
-Every version is saved at **github.com/Khobman/nova-assistant/commits/main**.
+Every version is tagged in this repo (`git checkout v0.5` gets that version) and listed in
+[CHANGELOG.md](CHANGELOG.md).
 
 ## Roadmap
 
 1. **Routines** — "gaming mode", "study mode", "goodnight", and your own.
 2. **Google Classroom and Calendar** — "what's due this week?", heads-up the night before.
 3. **Morning brief**, phone control, Razer Chroma lighting, smart file search.
-4. **Installer**, auto-update and code signing.
+4. Code signing (so Windows SmartScreen recognises Nova's installer).
