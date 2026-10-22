@@ -59,10 +59,39 @@ jobs:
           Get-Content "$env:RUNNER_TEMP\selftest.json" | Tee-Object selftest.log
           "{0:N0} MB" -f ((Get-ChildItem dist\Nova -Recurse | Measure-Object Length -Sum).Sum / 1MB)
           exit $p.ExitCode
+      - name: Installer - build, silent install, self-test, uninstall
+        shell: pwsh
+        run: |
+          $v = (python -c "from nova.version import __version__ as v; print(v)")
+          $iscc = "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe"
+          if (-not (Test-Path $iscc)) { choco install innosetup --no-progress -y | Out-Null }
+          & $iscc /Q "/DAppVersion=$v" installer\nova.iss
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          $setup = "dist\Nova-Setup-$v.exe"
+          "{0} {1:N0} MB" -f $setup, ((Get-Item $setup).Length / 1MB) | Tee-Object installer.log
+          New-Item -ItemType Directory -Force "$env:APPDATA\Nova" | Out-Null
+          Set-Content "$env:APPDATA\Nova\keep-me.txt" "user data"
+          $p = Start-Process $setup -ArgumentList '/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART', '/NOLAUNCH', '/LOG=install.txt' -Wait -PassThru
+          if ($p.ExitCode) { Get-Content install.txt -Tail 30; exit $p.ExitCode }
+          $exe = "$env:LOCALAPPDATA\Programs\Nova\Nova.exe"
+          if (-not (Test-Path $exe)) { "installed Nova.exe missing" | Tee-Object -Append installer.log; exit 1 }
+          if (-not (Test-Path "$env:APPDATA\Microsoft\Windows\Start Menu\Programs\Nova.lnk")) { "Start menu shortcut missing" | Tee-Object -Append installer.log; exit 1 }
+          $t = Start-Process $exe -ArgumentList '--selftest', "$env:RUNNER_TEMP\installed-selftest.json" -Wait -PassThru
+          "installed self-test exit $($t.ExitCode)" | Tee-Object -Append installer.log
+          if ($t.ExitCode) { Get-Content "$env:RUNNER_TEMP\installed-selftest.json"; exit 1 }
+          # Install again over the top (what an update does), then uninstall.
+          $p = Start-Process $setup -ArgumentList '/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART', '/NOLAUNCH' -Wait -PassThru
+          "reinstall exit $($p.ExitCode)" | Tee-Object -Append installer.log
+          $u = Start-Process "$env:LOCALAPPDATA\Programs\Nova\unins000.exe" -ArgumentList '/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART' -Wait -PassThru
+          Start-Sleep 3
+          "uninstall exit $($u.ExitCode); app folder left: $(Test-Path "$env:LOCALAPPDATA\Programs\Nova\Nova.exe"); user data kept: $(Test-Path "$env:APPDATA\Nova\keep-me.txt")" | Tee-Object -Append installer.log
+          if ((Test-Path "$env:LOCALAPPDATA\Programs\Nova\Nova.exe") -or -not (Test-Path "$env:APPDATA\Nova\keep-me.txt")) { exit 1 }
+          "PASS installer" | Tee-Object -Append installer.log
       - name: Report
         if: always()
         shell: bash
         run: |
+          python tests/ci_report.py installer.log installer
           python tests/ci_report.py speech.log speech
           python tests/ci_report.py apps.log apps
           python tests/ci_report.py voice.log voice

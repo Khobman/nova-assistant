@@ -59,12 +59,18 @@ Root: HKCU; Subkey: "Software\Microsoft\Windows\CurrentVersion\Run"; ValueType: 
 
 [Run]
 ; Opens Nova when the install or update finishes (also after a silent update started from inside Nova).
-Filename: "{app}\Nova.exe"; Description: "Open Nova"; Flags: nowait postinstall
+Filename: "{app}\Nova.exe"; Description: "Open Nova"; Flags: nowait postinstall; Check: ShouldOpenNova
 
 [UninstallDelete]
 Type: filesandordirs; Name: "{app}"
 
 [Code]
+// Automated tests install with /NOLAUNCH so Nova doesn't open on the build machine.
+function ShouldOpenNova: Boolean;
+begin
+  Result := Pos('/NOLAUNCH', UpperCase(GetCmdTail)) = 0;
+end;
+
 // Nova's own "Start with Windows" switch (Settings - Startup) writes the same value - remove it either way.
 procedure CurUninstallStepChanged(CurUninstallStep: TUninstallStep);
 begin
