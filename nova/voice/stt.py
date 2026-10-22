@@ -95,7 +95,7 @@ class SpeechRecognizer:
     fast                always the fast model
     """
     UNSURE = -0.2
-    LONG_SECONDS = 3.2           # longer sentences go straight to the accurate model
+    LONG_SECONDS = 2.6           # longer sentences go straight to the accurate model
     ACCURATE_BEAM = 3            # measured on real recordings: beam 2-5 all fixed the fast model's slips; 3 for margin
 
     def __init__(self, fast: "Transcriber | None", accurate: "Transcriber | None", mode: str = "auto",
