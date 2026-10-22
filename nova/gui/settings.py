@@ -746,17 +746,34 @@ class SettingsWindow(ctk.CTkToplevel):
 
     # ================================================================ Browser
     def _page_novas_browser(self, f):
-        self._title(f, "Nova's browser", "YouTube, Netflix, Disney+ and Prime Video open in Nova's own browser window "
-                    "so it can pick and play things for you. Sign in there once - Nova never types passwords. Your "
-                    "normal Chrome isn't touched.")
+        self._title(f, "Nova's browser", "YouTube, Netflix, Disney+, Prime Video and website tasks use Nova's own "
+                    "browser profile, so it can pick and play things for you. Sign in to each site once below - a "
+                    "normal Chrome window opens, you sign in, then close it. Nova never types passwords, and your "
+                    "everyday Chrome isn't touched.")
         box = self._group(f)
-        r = ctk.CTkFrame(box, fg_color="transparent")
-        r.pack(fill="x", padx=16, pady=14)
-        for label, url in (("Sign in to YouTube", "https://accounts.google.com/ServiceLogin?service=youtube"),
-                           ("Sign in to Netflix", "https://www.netflix.com/login"),
-                           ("Sign in to Disney+", "https://www.disneyplus.com/login")):
-            self._button(r, label, lambda u=url: self.app.open_in_nova_browser(u), primary=False, width=160
-                         ).pack(side="left", padx=(0, 8))
+        grid = ctk.CTkFrame(box, fg_color="transparent")
+        grid.pack(fill="x", padx=16, pady=14)
+        sites = [("Google & YouTube", "https://accounts.google.com/ServiceLogin?service=youtube&continue=https://www.youtube.com"),
+                 ("Netflix", "https://www.netflix.com/login"), ("Disney+", "https://www.disneyplus.com/login"),
+                 ("Prime Video", "https://www.primevideo.com/"), ("Spotify (web)", "https://accounts.spotify.com/login"),
+                 ("Other site…", None)]
+        for i, (label, url) in enumerate(sites):
+            b = self._button(grid, f"Sign in: {label}" if url else label,
+                             (lambda u=url: self._sign_in(u)) if url else self._sign_in_other, primary=False, width=210)
+            b.grid(row=i // 3, column=i % 3, padx=(0, 8), pady=4, sticky="w")
+        self.signin_status = ctk.CTkLabel(box, text="", anchor="w", justify="left", wraplength=620, font=(T.FONT, 12),
+                                          text_color=T.MUTED)
+        self.signin_status.pack(fill="x", padx=16, pady=(0, 12))
+
+    def _sign_in(self, url):
+        self._set_status(self.signin_status, "Opening a Chrome window…")
+        self.app.sign_in(url, lambda msg, ok: self._ui(lambda: self._set_status(self.signin_status, msg, ok)))
+
+    def _sign_in_other(self):
+        d = ctk.CTkInputDialog(text="Which site? (e.g. classroom.google.com)", title="Sign in")
+        site = (d.get_input() or "").strip()
+        if site:
+            self._sign_in(site if "://" in site else "https://" + site)
 
     # ================================================================ Startup
     def _page_startup(self, f):

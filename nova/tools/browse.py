@@ -56,12 +56,24 @@ def _session(ctx: Context):
     return ctx.browser
 
 
-def _element(ctx: Context, args) -> tuple[int, dict]:
+def _element(ctx: Context, args, want=None) -> tuple[int, dict]:
+    """The item to act on: by number from browser_look, or by its words ("Add to cart", "search")."""
     raw = args.get("element")
+    text = args.get("text_on_page") or args.get("name")
+    if (raw is None or str(raw).strip() == "") and text:
+        try:
+            hits = _session(ctx).find(str(text)[:120])
+        except BrowserError as e:
+            raise ToolError(str(e))
+        if want:
+            hits = [h for h in hits if want(h)]
+        if not hits:
+            raise ToolError(f"I couldn't find anything called '{str(text)[:60]}' on the page. Call browser_look.")
+        return hits[0]["id"], hits[0]
     try:
         eid = int(str(raw).strip().strip("[]#"))
     except (TypeError, ValueError):
-        raise ToolError("Give the element's number from browser_look, e.g. 12.")
+        raise ToolError("Give the item's number from browser_look (e.g. 12) or its words in 'name'.")
     el = _session(ctx).element(eid)
     if el is None:
         raise ToolError(f"There's no item [{eid}] on the page right now. Call browser_look first.")
@@ -177,10 +189,13 @@ class BrowserClick(Tool):
     tier = Tier.LOW
     category = "Browse websites"
     title = "Click something on a page"
-    description = ("Click a numbered item from browser_look. Buttons that send, post, buy, pay, delete, upload or "
-                   "install always need the user's click on Yes first.")
+    description = ("Click an item on the page: its number from browser_look, OR its words in 'name' (e.g. name='Add to "
+                   "cart', name='Next page'). Buttons that send, post, buy, pay, delete, upload or install always need "
+                   "the user's click on Yes first.")
     examples = ["click the first video", "click sign in"]
-    parameters = {"type": "object", "properties": {"element": {"type": "integer"}}, "required": ["element"]}
+    parameters = {"type": "object", "properties": {
+        "element": {"type": "integer", "description": "Item number from browser_look"},
+        "name": {"type": "string", "description": "Or: the words on the item, if you don't have its number"}}}
 
     def prepare(self, args, ctx):
         eid, el = _element(ctx, args)
@@ -203,16 +218,23 @@ class BrowserType(Tool):
     tier = Tier.LOW
     category = "Browse websites"
     title = "Type into a box on a page"
-    description = ("Type text into a numbered text/search box from browser_look. Set submit=true to press Enter "
+    description = ("Type text into a text/search box: its number from browser_look, or its label in 'name' (e.g. "
+                   "name='search'). Leave both out to use the page's search box. Set submit=true to press Enter "
                    "afterwards (e.g. to run a search). Never used for passwords or card numbers.")
     examples = ["type 'volcanoes' in the search box", "search the site for chemistry notes"]
     parameters = {"type": "object", "properties": {
-        "element": {"type": "integer"}, "text": {"type": "string"},
-        "submit": {"type": "boolean", "description": "Press Enter after typing"}},
-        "required": ["element", "text"]}
+        "element": {"type": "integer"}, "name": {"type": "string", "description": "Or: the box's label"},
+        "text": {"type": "string"}, "submit": {"type": "boolean", "description": "Press Enter after typing"}},
+        "required": ["text"]}
 
     def prepare(self, args, ctx):
-        eid, el = _element(ctx, args)
+        if args.get("element") in (None, "") and not args.get("name"):
+            boxes = [e for e in _session(ctx).elements.values() if e.get("editable") and e.get("search")
+                     and not e.get("secret")]
+            if not boxes:
+                raise ToolError("Which box? I don't see a search box - call browser_look and give its number.")
+            args = dict(args, element=boxes[0]["id"])
+        eid, el = _element(ctx, args, want=lambda h: h.get("editable"))
         text = self.arg_str(args, "text", max_len=1000)
         submit = bool(args.get("submit"))
         if el.get("secret"):
@@ -286,3 +308,101 @@ class BrowserBack(Tool):
     def prepare(self, args, ctx):
         return ActionPlan("Go back a page", _run(lambda: _session(ctx).back(), "Went back."),
                           signature="browser_back", read_only=True)
+
+
+class BrowserSelect(Tool):
+    name = "browser_select"
+    tier = Tier.LOW
+    category = "Browse websites"
+    title = "Choose from a dropdown"
+    description = ("Choose an option in a dropdown on the page (browser_look shows dropdowns with their options): its "
+                   "number or label in 'name', and the option's words, e.g. option='Price: Low to High'.")
+    examples = ["sort by price low to high", "choose grade 10 in the dropdown"]
+    parameters = {"type": "object", "properties": {
+        "element": {"type": "integer"}, "name": {"type": "string"}, "option": {"type": "string"}},
+        "required": ["option"]}
+
+    def prepare(self, args, ctx):
+        eid, el = _element(ctx, args, want=lambda h: h.get("tag") == "select")
+        if el.get("tag") != "select":
+            raise ToolError(f"Item [{eid}] isn't a dropdown.")
+        option = self.arg_str(args, "option", max_len=100)
+        label = el.get("label") or "the dropdown"
+        plan = ActionPlan(f"Choose '{option[:40]}' in '{label[:40]}'",
+                          _run(lambda: _session(ctx).select(eid, option), f"Chose '{option[:40]}'."),
+                          signature=f"browser_select|{eid}|{option}")
+        plan.changes_world = True
+        return plan
+
+
+class BrowserFind(Tool):
+    name = "browser_find"
+    observes = True
+    tier = Tier.LOW
+    category = "Browse websites"
+    title = "Find something on the page"
+    description = ("Search the WHOLE current page (not just the visible part) for buttons/links/boxes whose words match, "
+                   "e.g. 'next page', 'add to cart', 'reviews'. Returns their numbers.")
+    examples = ["is there a next page button", "find the reviews link"]
+    parameters = {"type": "object", "properties": {"words": {"type": "string"}}, "required": ["words"]}
+
+    def prepare(self, args, ctx):
+        words = self.arg_str(args, "words", max_len=120)
+
+        def run():
+            try:
+                hits = _session(ctx).find(words)
+            except BrowserError as e:
+                return ToolResult(str(e), ok=False)
+            if not hits:
+                return ToolResult(f"Nothing on this page matches '{words}'.", ok=False, untrusted=True)
+            lines = [f"  [{h['id']}] {h.get('label') or h.get('href', '')[:60]}"
+                     + (f"  · in {h['section']}" if h.get("section") else "")
+                     + ("" if h.get("inView") else " (scroll to see)") for h in hits[:8]]
+            return ToolResult(f"Matches for '{words}':\n" + "\n".join(lines), untrusted=True)
+        return ActionPlan(f"Find '{words}' on the page", run, signature=f"browser_find|{words}", read_only=True)
+
+
+class BrowserSignIn(Tool):
+    name = "browser_sign_in"
+    tier = Tier.LOW
+    category = "Browse websites"
+    title = "Let you sign in to a site"
+    description = ("When a site needs the user to sign in (or shows a sign-in page), call this: it opens a normal "
+                   "Chrome window where THEY sign in, waits until they close it (up to 5 minutes), then reopens the "
+                   "page signed in. You never type passwords.")
+    examples = ["let me sign in to youtube", "I need to log in to classroom"]
+    parameters = {"type": "object", "properties": {"url": {"type": "string",
+                  "description": "Sign-in page or site, e.g. https://accounts.google.com or youtube.com"}}}
+
+    def prepare(self, args, ctx):
+        session = _session(ctx)
+        raw = self.arg_str(args, "url", required=False, max_len=500) or session.last_url or "https://accounts.google.com"
+        url = _resolve_target(raw, ctx)
+        why = navigation_problem(url, ctx.cfg["safety"].get("blocked_domains", []))
+        if why:
+            raise ToolError(f"I won't open that page: {why}.", security=True)
+
+        def run():
+            import time
+            back_to = session.last_url
+            try:
+                session.sign_in(url)
+            except BrowserError as e:
+                return ToolResult(str(e), ok=False)
+            if ctx.channel is not None:
+                ctx.channel.progress("I opened a Chrome window - sign in there, then close that window and I'll "
+                                     "carry on.", speak=True)
+            end = time.monotonic() + 300
+            while session.signing_in() and time.monotonic() < end:
+                if ctx.cancel.is_set():
+                    return ToolResult("Stopped.", ok=False)
+                time.sleep(1)
+            if session.signing_in():
+                return ToolResult("The sign-in window is still open after 5 minutes, so I stopped waiting.", ok=False)
+            try:
+                snap = session.goto(back_to or url)
+            except BrowserError as e:
+                return ToolResult(f"Signed in, but I couldn't reopen the page: {e}", ok=False)
+            return _result(snap, "The user finished signing in. Here's the page now.")
+        return ActionPlan(f"Let you sign in at {url[:60]}", run, signature=f"browser_sign_in|{url}")

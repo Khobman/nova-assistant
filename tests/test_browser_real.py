@@ -21,6 +21,25 @@ HOME = """<html><head><title>Test Shop</title></head><body>
 <textarea name="review" placeholder="Write a review"></textarea>
 <button onclick="document.title='bought'">Buy now</button>
 </body></html>"""
+SHOP2 = """<html><head><title>Big Shop</title></head><body>
+<div id="cookies" style="position:fixed;bottom:0;left:0;right:0;background:#eee">
+  <p>We use cookies to personalise ads and measure traffic.</p>
+  <button onclick="document.getElementById('cookies').remove();document.title='Big Shop (accepted)'">Accept all</button>
+  <button onclick="document.getElementById('cookies').remove();window.declined=1">Reject all</button>
+</div>
+<nav aria-label="Main menu"><a href="https://shop.example.test/deals">Deals</a><a href="https://shop.example.test/help">Help</a></nav>
+<main><h1>Gaming headsets</h1>
+<section><h2>Arctis Nova 7</h2><p>$179.99</p><button>Add to cart</button></section>
+<section><h2>HyperX Cloud II</h2><p>$99.99</p><button>Add to cart</button></section>
+<label for="sort">Sort by</label><select id="sort"><option>Featured</option><option>Price: Low to High</option>
+<option>Price: High to Low</option><option>Newest</option></select>
+<input name="zip" placeholder="Postal code" value="M5V 2T6">
+<p>""" + "Lots of product details. " * 40 + """</p></main>
+<footer><a href="https://shop.example.test/careers">Careers</a></footer>
+</body></html>"""
+DIALOG = """<html><head><title>Dialog</title></head><body><a href="https://shop.example.test/about">About us</a>
+<div role="dialog" aria-label="Newsletter"><p>Sign up for our newsletter!</p><button>No thanks, maybe later</button>
+<button>Close</button></div></body></html>"""
 RESULTS = "<html><head><title>Results</title></head><body><p>Found 3 products for your search</p></body></html>"
 ABOUT = "<html><head><title>About</title></head><body><p>We sell test things.</p></body></html>"
 
@@ -46,6 +65,10 @@ def launcher(session):
             return route.fulfill(body=RESULTS, content_type="text/html")
         if "/about" in url:
             return route.fulfill(body=ABOUT, content_type="text/html")
+        if "/shop2" in url:
+            return route.fulfill(body=SHOP2, content_type="text/html")
+        if "/dialog" in url:
+            return route.fulfill(body=DIALOG, content_type="text/html")
         return route.fulfill(body=HOME, content_type="text/html")
     browser_ctx.route("**/*", fake_web)
     return pw, browser_ctx, "chromium"
@@ -161,3 +184,38 @@ def test_password_box_is_refused_by_tool(shop, tmp_path):
     tool_msgs = [m["content"] for m in a.llm.calls[-1] if m.get("role") == "tool"]
     assert any("never type" in t for t in tool_msgs)
     a.browser.close()
+
+
+def test_cookie_banner_is_declined_privately(session):
+    snap = session.goto("https://shop.example.test/shop2")
+    assert snap.get("consent") == "Reject all" and snap["title"] == "Big Shop"          # never "Accept all"
+    assert "declined a cookie pop-up" in describe(snap)
+    assert not any(i["label"] in ("Accept all", "Reject all") for i in snap["items"])
+
+
+def test_sections_values_dropdowns_and_main_text(session):
+    snap = session.goto("https://shop.example.test/shop2")
+    carts = [i for i in snap["items"] if i["label"] == "Add to cart"]
+    assert [c["section"] for c in carts] == ["Arctis Nova 7", "HyperX Cloud II"]       # which "Add to cart" is which
+    text = describe(snap)
+    assert "in Arctis Nova 7" in text and "dropdown: Sort by = 'Featured'" in text and "Price: Low to High" in text
+    assert "= 'M5V 2T6'" in text
+    assert snap["text"].startswith("Gaming headsets")                                   # main content, not the menu
+    sort = next(i for i in snap["items"] if i["tag"] == "select")
+    snap = session.select(sort["id"], "price low to high")
+    assert next(i for i in snap["items"] if i["tag"] == "select")["value"] == "Price: Low to High"
+    with pytest.raises(BrowserError):
+        session.select(sort["id"], "alphabetical")
+
+
+def test_find_by_name(session):
+    session.goto("https://shop.example.test/shop2")
+    hits = session.find("careers")
+    assert hits and hits[0]["label"] == "Careers"
+    assert session.find("add to cart")[0]["section"] == "Arctis Nova 7"
+    assert session.find("quantum flux capacitor") == []
+
+
+def test_open_popup_comes_first(session):
+    snap = session.goto("https://shop.example.test/dialog")
+    assert snap["dialog"] and snap["items"][0]["inDialog"] and "POP-UP IS OPEN" in describe(snap)

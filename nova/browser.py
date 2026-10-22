@@ -39,11 +39,19 @@ SNAPSHOT_JS = r"""
     const st = getComputedStyle(el);
     if (st.visibility === 'hidden' || st.display === 'none' || st.opacity === '0') continue;
     const inView = r.bottom > 0 && r.right > 0 && r.top < vh && r.left < vw;
-    let label = (el.getAttribute('aria-label') || el.innerText || el.value || el.placeholder || el.title ||
-                 el.getAttribute('alt') || el.name || '').trim().replace(/\s+/g, ' ');
+    const isField = ['input', 'textarea', 'select'].includes(el.tagName.toLowerCase()) &&
+                    !['button', 'submit', 'reset', 'image'].includes((el.getAttribute('type') || '').toLowerCase());
+    let forLabel = '';
+    if (el.id) { try { const l = document.querySelector('label[for="' + CSS.escape(el.id) + '"]');
+      if (l) forLabel = l.innerText.trim(); } catch (e) {} }
+    if (!forLabel && el.closest && el.closest('label')) forLabel = el.closest('label').innerText.trim();
+    const lb = el.getAttribute('aria-labelledby');
+    const byId = lb ? lb.split(/\s+/).map(i => (document.getElementById(i) || {}).innerText || '').join(' ').trim() : '';
+    // Form fields are named by what they're FOR (their label), never by what's typed in them or their options.
+    let label = (isField ? (el.getAttribute('aria-label') || byId || forLabel || el.placeholder || el.title || el.name || '')
+                         : (el.getAttribute('aria-label') || byId || el.innerText || el.value || el.title ||
+                            el.getAttribute('alt') || forLabel || el.name || '')).trim().replace(/\s+/g, ' ');
     if (!label) { const img = el.querySelector('img[alt]'); if (img) label = img.alt; }
-    if (!label && el.id) { try { const l = document.querySelector('label[for="' + CSS.escape(el.id) + '"]');
-      if (l) label = l.innerText.trim(); } catch (e) {} }
     label = label.slice(0, 90);
     const tag = el.tagName.toLowerCase(), type = (el.getAttribute('type') || '').toLowerCase();
     const role = (el.getAttribute('role') || '').toLowerCase();
@@ -62,15 +70,67 @@ SNAPSHOT_JS = r"""
       checked: el.checked === true,
     }});
   }
-  items.sort((a, b) => (b.inView - a.inView) || (a.top - b.top));
+  // An open pop-up / dialog: its items come first (that's what the person sees and has to deal with).
+  const dialogs = [...document.querySelectorAll('dialog[open], [role=dialog], [role=alertdialog], [aria-modal=true]')]
+    .filter(d => { const r = d.getBoundingClientRect(); const st = getComputedStyle(d);
+                   return r.width > 50 && r.height > 50 && st.display !== 'none' && st.visibility !== 'hidden'; });
+  for (const it of items) it.inDialog = dialogs.some(d => d.contains(it.el));
+  items.sort((a, b) => (b.inDialog - a.inDialog) || (b.inView - a.inView) || (a.top - b.top));
+  const sectionOf = (el) => {
+    for (let p = el.parentElement, n = 0; p && n < 12; p = p.parentElement, n++) {
+      const tag = p.tagName.toLowerCase();
+      if (['nav','header','footer','aside','form','section','article','dialog','main','li'].includes(tag) ||
+          ['navigation','dialog','search','banner','contentinfo','region','listitem'].includes(p.getAttribute('role'))) {
+        const lab = p.getAttribute('aria-label') || (p.querySelector('h1,h2,h3,h4,legend') || {}).innerText || '';
+        const name = lab.trim().replace(/\s+/g, ' ').slice(0, 40);
+        if (name && name !== '' ) return name;
+        if (['nav','header','footer'].includes(tag)) return tag === 'nav' ? 'menu' : tag;
+      }
+    }
+    return '';
+  };
   const out = [];
   items.slice(0, maxItems).forEach((it, i) => {
-    it.el.setAttribute('data-nova-id', String(i + 1)); it.info.id = i + 1; it.info.inView = it.inView; out.push(it.info); });
-  const text = (document.body ? document.body.innerText : '').replace(/\n{3,}/g, '\n\n');
+    const el = it.el, info = it.info;
+    el.setAttribute('data-nova-id', String(i + 1)); info.id = i + 1; info.inView = it.inView; info.inDialog = it.inDialog;
+    info.section = sectionOf(el);
+    if (info.editable && !info.secret && typeof el.value === 'string' && el.value) info.value = el.value.slice(0, 60);
+    if (info.tag === 'select') {
+      info.options = [...el.options].slice(0, 12).map(o => o.text.trim().slice(0, 40));
+      info.value = (el.selectedOptions[0] || {}).text || '';
+    }
+    out.push(info); });
+  const main = document.querySelector('main, article, [role=main]');
+  const mainText = main ? main.innerText : '';
+  const text = ((mainText && mainText.length > 400) ? mainText : (document.body ? document.body.innerText : ''))
+               .replace(/\n{3,}/g, '\n\n');
   return {title: document.title.slice(0, 150), url: location.href, items: out, text: text.slice(0, 12000),
-          scrollY: Math.round(scrollY), height: document.documentElement.scrollHeight, vh};
+          scrollY: Math.round(scrollY), height: document.documentElement.scrollHeight, vh, dialog: dialogs.length > 0};
 }
 """
+
+# Cookie / consent pop-ups: Nova picks the most private choice for you, so they stop getting in the way.
+CONSENT_JS = r"""
+() => {
+  const reject = /^(reject all|reject|decline|decline all|refuse all|refuse|deny|deny all|necessary only|only necessary|
+    use necessary cookies only|only essential cookies|essential cookies only|reject non-essential|reject optional cookies|
+    continue without accepting|no,? thanks|i do not agree|do not accept)$/i;
+  const about = /cookie|consent|privacy|tracking|personali[sz]/i;
+  const nodes = document.querySelectorAll('button, [role=button], a[role=button], input[type=button], input[type=submit]');
+  for (const el of nodes) {
+    const t = (el.innerText || el.value || el.getAttribute('aria-label') || '').trim().replace(/\s+/g, ' ');
+    if (!t || t.length > 50 || !reject.test(t.replace(/\n/g, ' '))) continue;
+    const r = el.getBoundingClientRect();
+    if (r.width < 4 || r.height < 4) continue;
+    let box = el, ok = false;
+    for (let i = 0; i < 8 && box; i++, box = box.parentElement) if (about.test(box.innerText || '')) { ok = true; break; }
+    if (!ok) continue;
+    el.click();
+    return t;
+  }
+  return '';
+}
+""".replace("\n    ", "")
 
 LOCAL_HOST = re.compile(r"^(localhost|.*\.(local|internal|lan|home|corp))$|^\d{1,3}(\.\d{1,3}){3}$|:")
 
@@ -113,6 +173,9 @@ class BrowserSession:
         self.elements: dict[int, dict] = {}
         self.blocked: list[str] = []
         self.channel = ""
+        self.consent = ""                       # cookie pop-up Nova just declined
+        self._signin = None                     # the plain Chrome window used for signing in
+        self.last_url = ""
 
     # ------------------------------------------------------------ thread plumbing
     def call(self, fn, timeout: float = 45):
@@ -187,6 +250,9 @@ class BrowserSession:
                 return self._page
             except Exception:
                 self._reset()
+        if self._signin is not None and self._signin.poll() is None:
+            raise BrowserError("You're still signing in. Close that Chrome window when you're done, then ask again.")
+        self._signin = None
         if self._launcher:
             self._pw, self._ctx, self.channel = self._launcher(self)
         else:
@@ -245,13 +311,36 @@ class BrowserSession:
             page.wait_for_load_state("domcontentloaded", timeout=8000)
         except Exception:
             pass
-        page.wait_for_timeout(700)
+        try:                                    # pages that keep loading content (search results, feeds)
+            page.wait_for_load_state("networkidle", timeout=2500)
+        except Exception:
+            pass
+        page.wait_for_timeout(350)
+        self.consent = ""
+        try:
+            declined = page.evaluate(CONSENT_JS)
+            if declined:
+                self.consent = declined
+                page.wait_for_timeout(600)
+        except Exception:
+            pass
 
     def _snapshot(self) -> dict:
         page = self._ensure()
         snap = page.evaluate(SNAPSHOT_JS, self.max_items)
         self.elements = {it["id"]: it for it in snap["items"]}
+        if self.consent:
+            snap["consent"] = self.consent
+        if snap.get("url", "").startswith("http"):
+            self.last_url = snap["url"]
         return snap
+
+    def find(self, text: str) -> list[dict]:
+        """Items on the whole page whose label matches the words (best first). Updates the numbers."""
+        def job():
+            snap = self._snapshot()
+            return rank_items(snap["items"], text)
+        return self.call(job)
 
     def goto(self, url: str) -> dict:
         def job():
@@ -292,8 +381,20 @@ class BrowserSession:
             loc = page.locator(f'[data-nova-id="{int(eid)}"]').first
             if loc.count() == 0:
                 raise BrowserError("That item isn't on the page any more - let me look again.")
-            loc.scroll_into_view_if_needed(timeout=4000)
-            loc.click(timeout=6000)
+            try:
+                loc.scroll_into_view_if_needed(timeout=4000)
+                loc.click(timeout=5000)
+            except Exception as e:
+                msg = str(e).lower()
+                if "intercept" in msg or "not visible" in msg or "timeout" in msg:
+                    # something (a pop-up, a sticky bar) is in the way: close it and press the item directly
+                    page.keyboard.press("Escape")
+                    page.wait_for_timeout(300)
+                    if loc.count() == 0:
+                        raise BrowserError("That item disappeared - let me look again.")
+                    loc.evaluate("el => el.click()")
+                else:
+                    raise
             self._settle(self._page or page)
             cur = self._page or page
             if self.blocked and (cur.url.startswith("chrome-error://") or cur.url == "about:blank"):
@@ -336,6 +437,46 @@ class BrowserSession:
             return self._snapshot()
         return self.call(job)
 
+    def select(self, eid: int, option: str) -> dict:
+        """Choose an option in a dropdown, matched by its text."""
+        def job():
+            page = self._ensure()
+            loc = page.locator(f'[data-nova-id="{int(eid)}"]').first
+            if loc.count() == 0:
+                raise BrowserError("That dropdown isn't on the page any more - let me look again.")
+            options = loc.evaluate("el => [...el.options].map(o => o.text.trim())")
+            best = best_text(option, options)
+            if best is None:
+                raise BrowserError(f"That dropdown has no option like '{option}'. Options: " + ", ".join(options[:12]))
+            loc.select_option(label=best, timeout=5000)
+            self._settle(page)
+            return self._snapshot()
+        return self.call(job)
+
+    def sign_in(self, url: str):
+        """Open a plain Chrome window on Nova's browser profile so you can sign in.
+
+        Google and some other sites refuse sign-in in a browser that's being controlled by a program (which Nova's
+        browser is, while Nova uses it). This window is ordinary Chrome with nothing attached, so sign-in works -
+        and because it uses the same profile, Nova's browser is signed in afterwards too."""
+        import subprocess
+        from .proc import clean_launch
+        why = navigation_problem(url, self.blocked_domains())
+        if why:
+            raise BrowserError(f"I won't open that page: {why}.")
+        exe = browser_exe(self.channel or "chrome")
+        if not exe:
+            raise BrowserError("I couldn't find Chrome or Edge on this PC.")
+        self.close()                                # Nova's controlled window lets go of the profile
+        os.makedirs(self.profile_dir, exist_ok=True)
+        with clean_launch():
+            self._signin = subprocess.Popen([exe, f"--user-data-dir={self.profile_dir}", "--no-first-run",
+                                             "--no-default-browser-check", "--new-window", url], close_fds=True)
+        return self._signin
+
+    def signing_in(self) -> bool:
+        return self._signin is not None and self._signin.poll() is None
+
     def press(self, key: str) -> dict:
         def job():
             page = self._ensure()
@@ -373,11 +514,79 @@ class BrowserSession:
                 pass
 
 
+def browser_exe(channel: str = "chrome") -> str | None:
+    """Chrome (or Edge) on this PC."""
+    import sys
+    if sys.platform != "win32":
+        return None
+    pf, pf86, local = (os.environ.get("ProgramFiles", r"C:\Program Files"),
+                       os.environ.get("ProgramFiles(x86)", r"C:\Program Files (x86)"), os.environ.get("LOCALAPPDATA", ""))
+    chrome = [os.path.join(b, "Google", "Chrome", "Application", "chrome.exe") for b in (pf, pf86, local) if b]
+    edge = [os.path.join(b, "Microsoft", "Edge", "Application", "msedge.exe") for b in (pf86, pf) if b]
+    for p in (edge + chrome) if channel == "msedge" else (chrome + edge):
+        if os.path.isfile(p):
+            return p
+    return None
+
+
+def _norm(s: str) -> str:
+    return re.sub(r"\s+", " ", re.sub(r"[^\w\s]", " ", (s or "").lower())).strip()
+
+
+def best_text(want: str, options: list[str]) -> str | None:
+    """The option that best matches what was asked for ("2nd grade" -> "Grade 2" works via word overlap)."""
+    import difflib
+    w = _norm(want)
+    if not w:
+        return None
+    scored = []
+    for o in options:
+        n = _norm(o)
+        if not n:
+            continue
+        if n == w:
+            return o
+        ws, ns = set(w.split()), set(n.split())
+        overlap = len(ws & ns) / max(1, len(ws))
+        contains = 0.85 if (w in n or n in w) else 0
+        scored.append((max(overlap * 0.9, contains, difflib.SequenceMatcher(None, w, n).ratio()), o))
+    scored.sort(reverse=True)
+    return scored[0][1] if scored and scored[0][0] >= 0.6 else None
+
+
+def rank_items(items: list[dict], text: str) -> list[dict]:
+    """Page items whose label (or link address) matches the words, best first."""
+    import difflib
+    w = _norm(text)
+    out = []
+    for it in items:
+        lab = _norm(it.get("label", ""))
+        if not lab and not it.get("href"):
+            continue
+        ws, ls = set(w.split()), set(lab.split())
+        score = len(ws & ls) / max(1, len(ws))
+        if w and w in lab:
+            score = max(score, 0.9 - 0.3 * max(0, len(lab) - len(w)) / max(len(lab), 1))
+        if lab == w:
+            score = 1.0
+        score = max(score, difflib.SequenceMatcher(None, w, lab).ratio() * 0.9)
+        if it.get("href") and w.replace(" ", "") in it["href"].lower():
+            score = max(score, 0.7)
+        if score >= 0.55:
+            out.append((score + (0.02 if it.get("inView") else 0) + (0.03 if it.get("inDialog") else 0), it))
+    out.sort(key=lambda x: -x[0])
+    return [it for _, it in out]
+
+
 def describe(snap: dict, limit_text: int = 1500, only_view: bool = False) -> str:
     """Turn a page snapshot into compact text for the AI (and you)."""
     lines = [f"PAGE: {snap.get('title', '')}", f"URL: {snap.get('url', '')}"]
     if snap.get("blocked"):
         lines.append("BLOCKED FOR SAFETY: " + "; ".join(snap["blocked"][-3:]))
+    if snap.get("consent"):
+        lines.append(f"(I declined a cookie pop-up: clicked '{snap['consent']}'.)")
+    if snap.get("dialog"):
+        lines.append("A POP-UP IS OPEN - its items are listed first. Deal with it (or press escape) before the rest.")
     pos = snap.get("scrollY", 0)
     more = snap.get("height", 0) > pos + snap.get("vh", 0) + 50
     lines.append("Things on the page (use the number to click or type):")
@@ -390,6 +599,14 @@ def describe(snap: dict, limit_text: int = 1500, only_view: bool = False) -> str
                 "link" if it.get("tag") == "a" or it.get("role") == "link" else
                 it.get("role") or it.get("type") or it.get("tag"))
         extra = " [checked]" if it.get("checked") else ""
+        if it.get("tag") == "select":
+            kind = "dropdown"
+            extra += f" = '{it.get('value', '')}'" + (f" (options: {', '.join(it.get('options', [])[:8])})"
+                                                    if it.get("options") else "")
+        elif it.get("value"):
+            extra += f" = '{it['value']}'"
+        if it.get("section"):
+            extra += f"  · in {it['section']}"
         where = "" if it.get("inView") else " (scroll to see)"
         lines.append(f"  [{it['id']}] {kind}: {it.get('label') or '(no label)'}{extra}{where}")
     text = (snap.get("text") or "").strip()

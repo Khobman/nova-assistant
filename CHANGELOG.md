@@ -15,6 +15,11 @@ section as the release notes Nova shows you, so keep it short and in plain words
   was sending it silence). A neural speech detector ignores music and background noise, quiet voices are
   levelled up, "Nova" is recognised in all the ways Whisper writes it, and made-up or looping transcripts are
   thrown away. Settings → Listening has a mic picker with a live level meter and a "Test my voice" button.
+- **Signing in to sites works.** Settings → Nova's browser opens a normal Chrome window to sign in (Google
+  refused sign-in in the window Nova controls). Mid-task, Nova can hand you that window and carry on afterwards.
+- **Better website navigation.** Nova can click things by name ("Add to cart"), pick from dropdowns, search the
+  whole page for a button, sees which section each button belongs to, deals with pop-ups first, declines cookie
+  banners for you (the private option), waits for slow pages, and changes approach when it's stuck.
 - Every version is now tagged in the repo, and this changelog lists them all.
 
 ## [0.6] - 2026-10-13

@@ -1,8 +1,8 @@
 """All of Nova's abilities. To add one: write a Tool subclass and list it here."""
 from .base import ActionPlan, Context, Source, Tool, ToolBox, ToolError, ToolResult
 from .apps import ListWindows, OpenApp, SwitchToApp
-from .browse import (BrowserBack, BrowserClick, BrowserLook, BrowserOpen, BrowserPress, BrowserRead, BrowserScroll,
-                     BrowserType)
+from .browse import (BrowserBack, BrowserClick, BrowserFind, BrowserLook, BrowserOpen, BrowserPress, BrowserRead,
+                     BrowserScroll, BrowserSelect, BrowserSignIn, BrowserType)
 from .desktop import AppClick, AppLook, AppPress, AppType
 from .media import PickOnPage, SpotifyControl, SpotifyPlay, StreamPlay, VideoControl, YoutubePlay
 from .info import LookAtScreen, NowPlaying, Weather
@@ -25,7 +25,7 @@ def default_toolbox() -> ToolBox:
         OpenApp(), SwitchToApp(), ListWindows(), MediaControl(), OpenSettingsPage(),
         OpenWebsite(), OpenUrl(), OpenSourceLink(), GoogleSearch(), YoutubeSearch(), SearchIn(),
         BrowserOpen(), BrowserLook(), BrowserRead(), BrowserClick(), BrowserType(), BrowserPress(), BrowserScroll(),
-        BrowserBack(),
+        BrowserBack(), BrowserSelect(), BrowserFind(), BrowserSignIn(),
         AppLook(), AppClick(), AppType(), AppPress(),
         WebSearch(), ReadWebpage(),
         FindFiles(), ListFolder(), OpenFile(), OpenFolder(), CreateFolder(), ExtractZip(),

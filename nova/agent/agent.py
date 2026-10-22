@@ -36,12 +36,21 @@ CHOOSING TOOLS
   name, e.g. "photoshop", "obs"), open_url.
 - Search inside an app or site: search_in (Spotify, Amazon, Wikipedia, Maps, Reddit, Store...). Music:
   search_in with service "spotify". Pause/skip/volume: media_control.
-- DO THINGS ON A WEBSITE (click, fill a search box, pick a result, read a page): use Nova's browser:
-  1. browser_open (URL or saved site name)  2. read the numbered items it returns
-  3. browser_click / browser_type with an item number  4. check the new page it returns; repeat.
-  Use browser_scroll to see more and browser_read to read a whole article. Prefer typing into search
-  boxes with submit=true over long clicking. Nova's browser is a separate window; if a site needs the user to
-  sign in, call ask_user to let them sign in themselves, then continue.
+- DO THINGS ON A WEBSITE (click, search, fill in, pick a result, read a page) - Nova's browser:
+  1. browser_open with a URL. Go straight to the useful page when you can: a site's search URL
+     (https://www.youtube.com/results?search_query=..., https://en.wikipedia.org/wiki/Special:Search?search=...,
+     https://www.amazon.ca/s?k=...) beats clicking through menus.
+  2. Read the numbered items. Items show "· in <section>" so you can tell which "Add to cart" belongs to what.
+  3. Act: browser_click / browser_type / browser_select by number - or by the item's words with name="..."
+     (safer when the list is long). browser_type with no number uses the page's search box; submit=true runs it.
+  4. Check the page it returns. Not what you expected? browser_find("words") searches the whole page,
+     browser_scroll shows more, browser_back undoes a wrong click.
+  - "A POP-UP IS OPEN": handle it first (close it, or browser_press escape).
+  - Cookie pop-ups are declined for you automatically.
+  - A sign-in page or "sign in to continue": call browser_sign_in - the user signs in themselves in a window that
+    opens, then you continue. NEVER ask for or type passwords or codes.
+  - If two tries didn't work, change approach (a direct URL, the search box, browser_find) instead of repeating.
+  - browser_read gives the full main text of a page (for answers and summaries).
 - DO THINGS INSIDE A DESKTOP APP (e.g. search in the Spotify app, click a tab in an app): open_app if needed,
   then app_look (app name), then app_click / app_type / app_press by item number, then app_look again to check.
   If an app shows no items, try app_press with ctrl+f, ctrl+k or ctrl+l, then app_type with no element.
@@ -75,7 +84,8 @@ Browser accounts: {accounts}
 
 
 SNAPSHOT_TOOLS = {"browser_open", "browser_look", "browser_click", "browser_type", "browser_press", "browser_scroll",
-                  "browser_back", "browser_read", "app_look", "read_webpage", "list_open_windows", "look_at_screen"}
+                  "browser_back", "browser_read", "app_look", "read_webpage", "list_open_windows", "look_at_screen",
+                  "browser_select", "browser_sign_in"}
 
 
 def compact(messages: list[dict], keep: int = 2) -> None:
@@ -89,6 +99,13 @@ def compact(messages: list[dict], keep: int = 2) -> None:
                 first = m["content"].split("\n", 2)
                 m["content"] = " / ".join(first[:2])[:300] + " [older snapshot removed - look again if needed]"
                 m["_compacted"] = True
+
+
+def page_signature(snapshot_text: str) -> str:
+    """URL + the item list of a page snapshot - equal signatures mean an action changed nothing."""
+    import hashlib
+    lines = [l for l in snapshot_text.splitlines() if l.startswith(("URL:", "  [", "PAGE:"))]
+    return hashlib.sha1("\n".join(lines).encode()).hexdigest() if lines else ""
 
 
 class Agent:
@@ -125,6 +142,7 @@ class Agent:
         max_steps = a.cfg["safety"].get("max_steps_per_task", 15)
         max_rounds = max_steps * 3
         acted = 0
+        pages: list[str] = []                   # what each page-changing step led to (to spot being stuck)
         start = time.monotonic()
         a.audit.write("task_start", text=text, source=task.source)
         final = None
@@ -162,6 +180,13 @@ class Agent:
                 res = a.execute_tool(call.name, call.args, task, channel)
                 content = res.text if res.ok else f"NOT DONE: {res.text}"
                 messages.append({"role": "tool", "content": content[:6000], "tool_name": call.name})
+                if call.name in SNAPSHOT_TOOLS and call.name not in ("browser_look", "app_look", "read_webpage"):
+                    pages.append(page_signature(content))
+            if len(pages) >= 3 and len(set(pages[-3:])) == 1 and pages[-1]:
+                pages.clear()
+                messages.append({"role": "user", "content": "(Nova note: your last 3 actions didn't change the page. "
+                                 "Try a different way - a direct URL, the search box, browser_find, scrolling - or "
+                                 "ask_user. Don't repeat the same step.)"})
         else:
             final = f"I stopped after {max_rounds} steps to stay safe. Tell me if you want me to keep going."
 

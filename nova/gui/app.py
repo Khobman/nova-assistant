@@ -1208,6 +1208,23 @@ class NovaApp(ctk.CTk):
         with clean_launch():
             webbrowser.open(url)
 
+    def sign_in(self, url, report=lambda msg, ok: None):
+        """Settings → Nova's browser: a normal Chrome window on Nova's profile, so sites (Google!) allow sign-in."""
+        if self.busy:
+            return report("Wait until I finish the current task, then try again.", False)
+
+        def work():
+            try:
+                proc = self.brain.browser_session.sign_in(url)
+            except Exception as e:
+                return report(f"I couldn't open the sign-in window ({e}).", False)
+            report("Sign in in the Chrome window that opened, then close it. Nova's browser will be signed in.", None)
+            proc.wait()
+            report("Done - Nova's browser has your sign-in now.", True)
+            self.after(0, lambda: self.show_reply("Signed in. Nova's browser will use it from now on.", "info", [],
+                                                  speak=False))
+        threading.Thread(target=work, daemon=True, name="nova-signin").start()
+
     def open_in_nova_browser(self, url):
         def work():
             try:
