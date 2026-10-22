@@ -314,14 +314,14 @@ def download_kokoro(data_path: str, progress=lambda frac: None, cancel=None) -> 
 
 
 def voice_ready(data_path: str, mode: str = "auto") -> bool:
+    """Whisper is all hands-free needs now ("Nova" is heard by Whisper itself; the old Vosk model is optional)."""
     need = mode_models(mode)[0] if mode in SPEECH_MODES else mode
-    return is_installed(data_path) and whisper_installed(data_path, need)
+    return whisper_installed(data_path, need)
 
 
 def missing_models(data_path: str, mode: str = "auto") -> list[str]:
-    out = [] if is_installed(data_path) else ["wake"]
     names = mode_models(mode) if mode in SPEECH_MODES else [mode]
-    return out + [n for n in names if not whisper_installed(data_path, n)]
+    return [n for n in names if not whisper_installed(data_path, n)]
 
 
 def download_all(data_path: str, mode: str = "auto", progress=lambda frac, label: None, cancel=None):

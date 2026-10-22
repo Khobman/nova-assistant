@@ -734,6 +734,30 @@ class NovaApp(ctk.CTk):
             return parse(rest if found else text, self.brain.cfg, catalog=self.brain.catalog).kind in QUICK_INTENTS
         return SpeechRecognizer(get("base.en"), get("small.en"), self.speech_model, is_simple)
 
+    def mic(self):
+        """The microphone to listen to (see voice/mic.py) - looked up once, again after Settings changes."""
+        if getattr(self, "_mic_cache", None) is None:
+            try:
+                from ..voice import mic
+                self._mic_cache = mic.choose(self.brain.cfg["voice"].get("microphone", "auto")) or False
+            except Exception:
+                self._mic_cache = False
+        return self._mic_cache or None
+
+    def mic_changed(self):
+        self._mic_cache = None
+        if self.handsfree:                       # restart listening on the new mic
+            self.handsfree.stop()
+            self.handsfree = None
+            self.after(600, self.toggle_hands_free)
+
+    def _silent_mic(self):
+        m = self.mic()
+        name = m.name if m else "your microphone"
+        self.show_reply(f"I'm not hearing anything from {name} - it's sending complete silence (muted, or a virtual "
+                        "mic with nothing behind it). Pick your real mic in Settings → Listening.", "warning", [],
+                        speak=False)
+
     def _preload_speech(self):
         threading.Thread(target=lambda: self.transcriber().load(), daemon=True).start()
 
@@ -781,8 +805,10 @@ class NovaApp(ctk.CTk):
         def work():
             text, err = None, None
             try:
+                m = self.mic()
                 pcm = record_once(8, is_muted=lambda: self.speaker.speaking.is_set(),
-                                  on_level=lambda l, s: self.after(0, lambda: self._level(l, s)))
+                                  on_level=lambda l, s: self.after(0, lambda: self._level(l, s)),
+                                  device=m.index if m else None)
                 if not pcm:
                     err = "I didn't hear anything."
                 else:
@@ -854,7 +880,7 @@ class NovaApp(ctk.CTk):
                 return self.open_settings("Listening")
             vcfg = self.brain.cfg["voice"]
             self.handsfree = HandsFree(
-                voice_models.model_dir(self.brain.data_path),
+                None,
                 on_command=lambda t: self.after(0, lambda: self.submit(t, source="voice")),
                 on_wake=lambda: self.after(0, self._on_wake),
                 on_stop=lambda: self.after(0, lambda: self.stop_task(pause=False)),
@@ -867,7 +893,9 @@ class NovaApp(ctk.CTk):
                 transcriber=self.transcriber(), prompt=self.speech_prompt,
                 barge_in=vcfg.get("barge_in", True), spoken=lambda: self.speaker.current_text,
                 on_barge=lambda cmd: self.after(0, lambda: self._barge(cmd)),
-                accept_followup=self._accept_followup)
+                accept_followup=self._accept_followup,
+                device=(self.mic().index if self.mic() else None),
+                on_silent_mic=lambda: self.after(0, self._silent_mic))
             self.handsfree.start()
             self.status.configure(text="Starting hands-free…", text_color=T.CYAN)
         else:

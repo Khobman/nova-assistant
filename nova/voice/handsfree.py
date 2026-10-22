@@ -36,12 +36,8 @@ CAPTURE_SECONDS = 8.0
 
 def split_wake(text: str) -> tuple[bool, str]:
     """'Hey Nova, open Spotify.' -> (True, 'open spotify'); 'open spotify' -> (False, '')."""
-    t = re.sub(r"[^\w\s']", " ", (text or "").lower()).strip()
-    t = re.sub(r"\s+", " ", t)
-    m = WAKE_RE.match(t)
-    if not m:
-        return False, ""
-    return True, m.group(1).strip()
+    from .wake import find_wake
+    return find_wake(text)
 
 
 def is_stop(text: str) -> bool:
@@ -63,9 +59,12 @@ def barge_decision(heard: str, speaking: str) -> tuple[str, str | None] | None:
     if not t:
         return None
     said = set(s.split())
-    m = BARGE_WAKE.search(t)
-    if m and "nova" not in said:
-        rest = m.group(1).strip()
+    from .wake import find_wake
+    found, rest = find_wake(t)
+    if not found:                                   # "Nova" may come mid-sentence while Nova is talking
+        m = BARGE_WAKE.search(t)
+        found, rest = (True, m.group(1).strip()) if m else (False, "")
+    if found and "nova" not in said:
         if not rest or is_stop(rest) or is_stop("nova " + rest) or BARGE_STOP.match(rest):
             return "stop", None
         words = rest.split()
@@ -83,7 +82,7 @@ class HandsFree:
     def __init__(self, gate_model_path: str | None, on_command, on_wake=None, on_stop=None, on_error=None,
                  is_muted=lambda: False, is_busy=lambda: False, transcriber=None, prompt=lambda: "",
                  on_heard=None, on_level=None, on_state=None, barge_in: bool = False, spoken=lambda: "",
-                 on_barge=None, accept_followup=None):
+                 on_barge=None, accept_followup=None, device=None, on_silent_mic=None):
         self.gate_model_path = gate_model_path
         self.on_command, self.on_wake, self.on_stop, self.on_error = on_command, on_wake, on_stop, on_error
         self.on_heard, self.on_level, self.on_state = on_heard, on_level, on_state
@@ -96,6 +95,8 @@ class HandsFree:
         self._capture_until = 0.0
         self.barge_in, self.spoken, self.on_barge = barge_in, spoken, on_barge
         self.accept_followup = accept_followup
+        self.device = device                    # sounddevice input index (None = Windows' default)
+        self.on_silent_mic = on_silent_mic
         self._thread: threading.Thread | None = None
 
     # ------------------------------------------------------------ control
@@ -162,18 +163,13 @@ class HandsFree:
     def _run(self):
         try:
             import sounddevice as sd
-            from .segmenter import Segmenter
-            gate_model = None
-            if self.gate_model_path:
-                from vosk import KaldiRecognizer, Model, SetLogLevel
-                SetLogLevel(-1)
-                gate_model = Model(self.gate_model_path)
+            from .vad import make_segmenter
             if self.transcriber is None or not self.transcriber.load():
                 raise RuntimeError((self.transcriber.error if self.transcriber else None)
-                                   or "The speech model isn't installed (Help → Setup).")
+                                   or "The speech model isn't installed (Settings → Listening).")
         except Exception as e:
             msg = str(e) if isinstance(e, RuntimeError) else f"Hands-free couldn't start ({type(e).__name__})."
-            self.on_error and self.on_error(msg + " Check Help → Setup → Voice.")
+            self.on_error and self.on_error(msg + " Check Settings → Listening.")
             return
 
         audio: queue.Queue[bytes] = queue.Queue(maxsize=400)
@@ -184,25 +180,32 @@ class HandsFree:
             except queue.Full:
                 pass
 
-        seg = Segmenter()
-        bseg = Segmenter(end_silence_ms=450, max_seconds=4.0)      # short pieces while Nova talks
+        seg = make_segmenter()
+        bseg = make_segmenter(end_silence_ms=450, max_seconds=4.0)      # short pieces while Nova talks
         self.on_state and self.on_state("ready")
+        silent_since, warned = time.monotonic(), False
         try:
             with sd.RawInputStream(samplerate=SAMPLE_RATE, blocksize=1600, dtype="int16", channels=1,
-                                   callback=callback):
+                                   callback=callback, device=self.device):
                 was_muted = False
                 while not self._stop.is_set():
                     try:
                         chunk = audio.get(timeout=0.5)
                     except queue.Empty:
                         continue
+                    # A mic that sends pure digital silence is muted, or a virtual device with nothing behind it.
+                    if max(chunk[1::2]) not in (0, 255) or len(set(chunk)) > 4:
+                        silent_since = time.monotonic()
+                    elif not warned and time.monotonic() - silent_since > 20:
+                        warned = True
+                        self.on_silent_mic and self.on_silent_mic()
                     if self.is_muted():
                         if not was_muted:
                             bseg.reset()
                         was_muted = True
-                        if self.barge_in and gate_model is not None:
+                        if self.barge_in:
                             for utt in bseg.feed(chunk):
-                                self._handle_barge(utt, gate_model)
+                                self._handle_barge(utt)
                         continue
                     if was_muted:                       # Nova just finished talking: start fresh
                         seg.reset()
@@ -211,43 +214,47 @@ class HandsFree:
                         was_muted = False
                         continue
                     for utt in seg.feed(chunk):
-                        self._handle_audio(utt, gate_model)
+                        self._handle_audio(utt)
                     if self.on_level:
                         self.on_level(seg.level, seg.in_speech)
         except Exception as e:
             self.on_error and self.on_error(f"Microphone problem ({type(e).__name__}). Is a mic plugged in "
                                             "and allowed in Windows Settings → Privacy → Microphone?")
 
-    def _handle_barge(self, pcm: bytes, gate_model) -> None:
+    def _quick(self, pcm: bytes) -> str:
+        q = getattr(self.transcriber, "quick", None)
+        return q(pcm, self.prompt()) if q else self.transcriber.transcribe(pcm, self.prompt())
+
+    def _handle_barge(self, pcm: bytes, gate_model=None) -> None:
         """Someone spoke while Nova was talking: was it "Nova, stop" / a new command, or Nova's own voice?"""
-        from vosk import KaldiRecognizer
-        rec = KaldiRecognizer(gate_model, SAMPLE_RATE, json.dumps(GATE_GRAMMAR))
-        rec.AcceptWaveform(pcm)
-        gate = json.loads(rec.FinalResult()).get("text", "")
-        if not self.gate_says_maybe(gate):
+        head = self._quick(pcm)
+        if not head or not (split_wake(head)[0] or BARGE_STOP.search(head.lower())):
             return
-        fast = getattr(self.transcriber, "fast", None) or self.transcriber
-        text = fast.transcribe(pcm, self.prompt())
-        decision = barge_decision(text, self.spoken())
+        text = self.transcriber.transcribe(pcm, self.prompt())
+        decision = barge_decision(text or head, self.spoken())
         if decision and self.on_barge:
             if self.on_heard:
-                self.on_heard(text, True)
+                self.on_heard(text or head, True)
             self.on_barge(decision[1])
 
-    def _handle_audio(self, pcm: bytes, gate_model) -> None:
+    def _handle_audio(self, pcm: bytes, gate_model=None) -> None:
         direct = self.listening_for_anything()
-        if not direct and gate_model is not None:
-            from vosk import KaldiRecognizer
-            rec = KaldiRecognizer(gate_model, SAMPLE_RATE, json.dumps(GATE_GRAMMAR))
-            rec.AcceptWaveform(pcm)
-            gate = json.loads(rec.FinalResult()).get("text", "")
-            if not self.gate_says_maybe(gate):
+        heard_wake = False
+        if not direct:
+            # Cheap check first: the fast model on the first ~2 seconds. Only "Nova ..." goes further.
+            head = self._quick(pcm)
+            if not head:
+                return
+            heard_wake = split_wake(head)[0] or is_stop(head) and self.is_busy()
+            if not heard_wake:
                 return
         self.on_state and self.on_state("transcribing")
         text = self.transcriber.transcribe(pcm, self.prompt())
         self.on_state and self.on_state("ready")
         if not text:
             return
+        if heard_wake and not split_wake(text)[0] and not is_stop(text):
+            text = "Nova, " + text              # the full pass dropped the wake word the quick pass heard
         cmd = self.handle_utterance(text)
         if self.on_heard:
             self.on_heard(text, cmd is not None or split_wake(text)[0])
@@ -255,11 +262,12 @@ class HandsFree:
             self.on_command(cmd)
 
 
-def record_once(timeout: float = 8.0, is_muted=lambda: False, on_level=None, cancel=None) -> bytes | None:
+def record_once(timeout: float = 8.0, is_muted=lambda: False, on_level=None, cancel=None,
+                device=None) -> bytes | None:
     """Push-to-talk: wait for you to speak, return that sentence's audio (or None)."""
     import sounddevice as sd
-    from .segmenter import Segmenter
-    seg = Segmenter(end_silence_ms=900)
+    from .vad import make_segmenter
+    seg = make_segmenter(end_silence_ms=900, max_seconds=15.0)
     q: queue.Queue[bytes] = queue.Queue(maxsize=400)
 
     def callback(indata, frames, t, status):
@@ -269,7 +277,8 @@ def record_once(timeout: float = 8.0, is_muted=lambda: False, on_level=None, can
             pass
 
     end = time.monotonic() + timeout
-    with sd.RawInputStream(samplerate=SAMPLE_RATE, blocksize=1600, dtype="int16", channels=1, callback=callback):
+    with sd.RawInputStream(samplerate=SAMPLE_RATE, blocksize=1600, dtype="int16", channels=1, callback=callback,
+                           device=device):
         while True:
             if cancel is not None and cancel.is_set():
                 return None

@@ -1,7 +1,7 @@
 """Real-hardware checks for Windows CI (not part of the normal test run).
 
   python tests/ci_windows_real.py speech   - Windows' own voice speaks commands into WAV files, then Nova's
-                                             real pipeline (segmenter -> 'Nova' gate -> Whisper -> parser)
+                                             real pipeline (speech detector -> 'Nova' check -> Whisper -> parser)
                                              must understand them
   python tests/ci_windows_real.py apps     - app control on a real Notepad window
 """
@@ -75,16 +75,13 @@ def speech() -> int:
     from nova.parser import parse
     from nova.voice import models
     from nova.voice.handsfree import HandsFree
-    from nova.voice.segmenter import Segmenter
     from nova.voice.stt import SpeechRecognizer, Transcriber, build_prompt
-    from vosk import Model, SetLogLevel
+    from nova.voice.vad import make_segmenter
 
     os.makedirs(DATA, exist_ok=True)
     t0 = time.time()
     models.download_all(DATA, "auto")
     print(f"models ready in {time.time() - t0:.0f}s")
-    SetLogLevel(-1)
-    gate = Model(models.model_dir(DATA))
     quick = {"open_site", "open_app", "search", "youtube_search", "search_in", "media", "settings", "switch",
              "list_windows", "chat", "undo", "extract_latest_zip", "open_folder", "find_files",
                  "media_site", "spotify_play", "spotify_control", "youtube_play", "stream_play", "pick_on_page",
@@ -115,7 +112,7 @@ def speech() -> int:
         # put it in a realistic stream: quiet room noise, the sentence, quiet again
         rng = np.random.default_rng(i)
         noise = lambda s: rng.normal(0, 80, int(16000 * s)).astype(np.int16).tobytes()  # noqa: E731
-        seg = Segmenter()
+        seg = make_segmenter()
         utts = []
         stream = noise(1.0) + pcm + noise(1.2)
         for j in range(0, len(stream), 3200):
@@ -125,7 +122,7 @@ def speech() -> int:
                        on_heard=lambda t, ok: print(f"   heard: {t!r}"))
         t1 = time.time()
         for u in utts:
-            hf._handle_audio(u, gate)
+            hf._handle_audio(u)
         dt = time.time() - t1
         cmd = got[0] if got else ""
         intent = parse(cmd, cfg) if cmd else None

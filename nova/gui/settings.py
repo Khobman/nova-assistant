@@ -25,6 +25,10 @@ AI_MODELS = [("qwen2.5:3b", "8 GB RAM", "Fastest, simplest"),
              ("qwen2.5:14b", "32 GB RAM or a big GPU", "Smartest, slower")]
 
 
+def v_auto(brain) -> bool:
+    return brain.cfg["voice"].get("microphone", "auto") == "auto"
+
+
 class SettingsWindow(ctk.CTkToplevel):
     def __init__(self, app, section: str = "Voice"):
         super().__init__(app)
@@ -58,6 +62,7 @@ class SettingsWindow(ctk.CTkToplevel):
     def close(self):
         for ev in self._jobs:
             ev.set()
+        self._stop_meter()
         self.destroy()
 
     # ------------------------------------------------------------ navigation
@@ -66,7 +71,9 @@ class SettingsWindow(ctk.CTkToplevel):
             b.configure(fg_color=T.CARD if n == name else "transparent", text_color=T.TEXT if n == name else T.MUTED)
         for p in self._pages.values():
             p.pack_forget()
-        if name not in self._pages or name in ("Reminders", "Memory", "Updates"):
+        if name != "Listening":
+            self._stop_meter()
+        if name not in self._pages or name in ("Reminders", "Memory", "Updates", "Listening"):
             if name in self._pages:
                 self._pages[name].destroy()
             page = ctk.CTkScrollableFrame(self.body, fg_color=T.NIGHT, scrollbar_button_color=T.CARD)
@@ -269,6 +276,7 @@ class SettingsWindow(ctk.CTkToplevel):
     def _page_listening(self, f):
         v = self.brain.cfg["voice"]
         self._title(f, "Listening", "How Nova hears you. All speech recognition happens on your PC.")
+        self._mic_section(f)
         box = self._group(f, "Speech recognition")
         self.voice_status = self._status(box)
         self.model_var = ctk.StringVar(value=self.app.speech_model)
@@ -309,6 +317,118 @@ class SettingsWindow(ctk.CTkToplevel):
                                           font=(T.FONT, 12))
         self.hotkey_status.pack(fill="x", padx=16, pady=(0, 12))
 
+    # ---------------------------------------------------------------- microphone
+    def _mic_section(self, f):
+        from ..voice import mic as M
+        box = self._group(f, "Microphone")
+        mics = M.list_mics()
+        chosen = self.app.mic()
+        auto_label = "Automatic" + (f" ({chosen.name})" if chosen and v_auto(self.brain) else "")
+        names = [auto_label] + [m.name + ("  (virtual)" if m.virtual else "") for m in mics]
+        current = self.brain.cfg["voice"].get("microphone", "auto")
+        sel = auto_label if current == "auto" else next((n for n in names[1:] if M.same_device(n, current)), auto_label)
+        r = ctk.CTkFrame(box, fg_color="transparent")
+        r.pack(fill="x", padx=16, pady=(12, 4))
+        self._mic_names = {n: (m.name if i else "auto") for i, (n, m) in enumerate(zip(names, [None] + mics))}
+        ctk.CTkOptionMenu(r, values=names, variable=ctk.StringVar(value=sel), width=420, fg_color=T.CARD,
+                          button_color=T.CARD_HOVER, button_hover_color=T.LINE, dynamic_resizing=False,
+                          command=self._pick_mic).pack(side="left")
+        self.mic_meter = ctk.CTkProgressBar(box, progress_color=T.CYAN, fg_color=T.CARD, height=10)
+        self.mic_meter.set(0)
+        self.mic_meter.pack(fill="x", padx=16, pady=(8, 2))
+        self.mic_note = ctk.CTkLabel(box, text="Talk and watch the bar move. Virtual mics (like SteelSeries Sonar) "
+                                     "often send Nova silence - pick your real headset or mic.", font=(T.FONT, 12),
+                                     text_color=T.MUTED, anchor="w", justify="left", wraplength=620)
+        self.mic_note.pack(fill="x", padx=16)
+        row = ctk.CTkFrame(box, fg_color="transparent")
+        row.pack(fill="x", padx=16, pady=(8, 14))
+        self.test_btn = self._button(row, "Test my voice", self._test_voice, width=150)
+        self.test_btn.pack(side="left")
+        self.test_result = ctk.CTkLabel(row, text="Say “Nova, what's the weather?”", font=(T.FONT, 12),
+                                        text_color=T.MUTED, anchor="w", justify="left", wraplength=440)
+        self.test_result.pack(side="left", padx=12)
+        self._start_meter()
+
+    def _pick_mic(self, label):
+        self._pref("voice", "microphone", self._mic_names.get(label, "auto"))
+        self.app.mic_changed()
+        self._stop_meter()
+        self.after(300, self._start_meter)
+
+    def _start_meter(self):
+        import numpy as np
+        self._stop_meter()
+        m = self.app.mic()
+        state = {"level": 0.0, "peak": 0.0}
+        self._meter_state = state
+        try:
+            import sounddevice as sd
+
+            def cb(indata, frames, t, status):
+                x = indata[:, 0].astype(np.float32)
+                state["level"] = 0.8 * state["level"] + 0.2 * min(1.0, float(np.sqrt(np.mean(x * x))) / 3000)
+                state["peak"] = max(state["peak"], float(np.abs(x).max()))
+            self._meter = sd.InputStream(samplerate=16000, channels=1, dtype="int16", callback=cb,
+                                         device=m.index if m else None, blocksize=800)
+            self._meter.start()
+        except Exception as e:
+            self._meter = None
+            self.mic_note.configure(text=f"I couldn't open that microphone ({type(e).__name__}).", text_color=T.WARN)
+            return
+        started = __import__("time").monotonic()
+
+        def tick():
+            if getattr(self, "_meter", None) is None or not self.winfo_exists():
+                return
+            self.mic_meter.set(state["level"] ** 0.5)
+            if __import__("time").monotonic() - started > 4 and state["peak"] <= 2:
+                self.mic_note.configure(text="This mic is sending complete silence - it's muted, or a virtual mic "
+                                        "with nothing behind it. Pick another one above.", text_color=T.WARN)
+            self.after(80, tick)
+        tick()
+
+    def _stop_meter(self):
+        m = getattr(self, "_meter", None)
+        self._meter = None
+        if m is not None:
+            try:
+                m.stop()
+                m.close()
+            except Exception:
+                pass
+
+    def _test_voice(self):
+        if not self.app.voice_ready:
+            self.test_result.configure(text="Download the speech models below first.", text_color=T.WARN)
+            return
+        self.test_btn.configure(state="disabled", text="Listening…")
+        self.test_result.configure(text="Go ahead - say “Nova, what's the weather?”", text_color=T.CYAN)
+
+        def work():
+            from ..voice import record_once
+            from ..voice.wake import find_wake
+            m = self.app.mic()
+            try:
+                pcm = record_once(8, device=m.index if m else None)
+                if not pcm:
+                    msg, ok = "I didn't hear any speech. Check the bar moves when you talk.", False
+                else:
+                    self._ui(lambda: self.test_btn.configure(text="Understanding…"))
+                    t0 = __import__("time").monotonic()
+                    text = self.app.transcriber().transcribe(pcm, self.app.speech_prompt())
+                    secs = __import__("time").monotonic() - t0
+                    wake, rest = find_wake(text)
+                    msg = (f"Heard: “{text}”  ({secs:.1f} s)\n" + ("“Nova” heard ✓" if wake else
+                           "“Nova” not heard - try saying it a little clearer at the start") if text
+                           else "I couldn't make out words. Try a little closer to the mic.")
+                    ok = bool(text) and wake
+            except Exception as e:
+                msg, ok = f"The test failed ({type(e).__name__}).", False
+            self._ui(lambda: (self.test_result.configure(text=msg, text_color=T.OK if ok else T.WARN),
+                              self.test_btn.configure(state="normal", text="Test again")))
+        self._stop_meter()
+        threading.Thread(target=lambda: (work(), self._ui(self._start_meter)), daemon=True).start()
+
     def _set_barge(self, on):
         self._pref("voice", "barge_in", bool(on))
         if self.app.handsfree:
@@ -322,7 +442,7 @@ class SettingsWindow(ctk.CTkToplevel):
     def _refresh_voice(self):
         data, name = self.brain.data_path, self.model_var.get()
         missing = voice_models.missing_models(data, name)
-        names = {"wake": "“Nova” listener (40 MB)", "base.en": "fast model (150 MB)", "small.en": "accurate model (490 MB)"}
+        names = {"base.en": "fast model (150 MB)", "small.en": "accurate model (490 MB)"}
         if not missing:
             self._set_status(self.voice_status, "Speech recognition is ready.", True)
             self.voice_btn.configure(state="disabled", text="Installed")

@@ -350,7 +350,7 @@ class Assistant:
         if (section, key) not in (("weather", "city"), ("weather", "units"), ("voice", "voice"), ("voice", "speed"),
                                   ("voice", "engine"), ("voice", "follow_up"), ("voice", "barge_in"),
                                   ("voice", "hotkey"), ("voice", "speech_model"), ("voice", "speak_replies"),
-                                  ("voice", "hands_free"), ("ui", "start_with_windows"), ("ui", "close_to_tray"), ("ui", "check_updates"),
+                                  ("voice", "hands_free"), ("voice", "microphone"), ("ui", "start_with_windows"), ("ui", "close_to_tray"), ("ui", "check_updates"),
                                   ("ai", "vision_model")):
             raise ValueError(f"{section}.{key} can't be changed this way.")
         self.cfg.setdefault(section, {})[key] = value

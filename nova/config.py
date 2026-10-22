@@ -34,6 +34,7 @@ DEFAULT_CONFIG = {
         "follow_up": True,              # after answering a spoken request, keep listening a few seconds (no "Nova")
         "barge_in": True,               # "Nova, stop" / "Nova, ..." works while Nova is talking
         "hotkey": "ctrl+alt+space",     # press anywhere in Windows to talk to Nova
+        "microphone": "auto",           # auto = your real mic (skips virtual ones like SteelSeries Sonar), or a name
     },
     # The free local AI brain (Ollama). Nothing is sent to any paid service.
     "ai": {
@@ -110,6 +111,7 @@ TEXT_RULES = {
     ("voice", "speech_model"): {"auto", "small.en", "base.en"},
     ("voice", "engine"): {"natural", "windows"},
     ("voice", "voice"): {"george", "lewis", "fable", "emma", "heart", "nova", "michael", "onyx"},
+    ("voice", "microphone"): re.compile(r"^[\w .()\-+&,'/:#\[\]]{1,80}$"),
     ("voice", "hotkey"): {"ctrl+alt+space", "ctrl+shift+space", "alt+n", "ctrl+alt+n", "win+alt+n", "off"},
     ("ai", "ollama_url"): re.compile(r"^http://(127\.0\.0\.1|localhost|\[::1\]):\d{2,5}$"),
     ("ai", "model"): re.compile(r"^[a-z0-9][a-z0-9._:/-]{0,63}$"),

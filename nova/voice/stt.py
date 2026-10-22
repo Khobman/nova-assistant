@@ -16,17 +16,20 @@ _CACHE: dict[str, "Transcriber"] = {}
 _CACHE_LOCK = threading.Lock()
 
 
-def build_prompt(names: list[str], assistant: str = "Nova") -> str:
-    """Example sentences + your names. Whisper copies the spelling style of its prompt."""
-    base = (f"{assistant}, open YouTube. {assistant}, open Spotify. {assistant}, search for lo-fi music on YouTube. "
-            f"{assistant}, open Google Classroom on my school account. {assistant}, switch to Chrome.")
-    extra, used = [], len(base)
+def build_prompt(names: list[str], assistant: str = "Nova", limit: int = 24) -> str:
+    """Example sentences + your most-used names. Whisper copies the spelling style of its prompt.
+
+    Kept short on purpose: a long list of names is something Whisper starts repeating when the audio is unclear.
+    """
+    base = (f"{assistant}, open YouTube. {assistant}, play Blinding Lights by The Weeknd on Spotify. "
+            f"{assistant}, what's the weather tomorrow? {assistant}, set a timer for 10 minutes.")
+    extra, used = [], 0
     for n in names:
         n = re.sub(r"[^\w .'+&-]", "", n).strip()
-        if n and used + len(n) + 2 < 800 and n.lower() not in {e.lower() for e in extra}:
+        if n and len(extra) < limit and used + len(n) < 380 and n.lower() not in {e.lower() for e in extra}:
             extra.append(n.title() if n.islower() else n)
             used += len(n) + 2
-    return base + (" Names: " + ", ".join(extra) + "." if extra else "")
+    return base + (" " + ", ".join(extra) + "." if extra else "")
 
 
 class Transcriber:
@@ -63,19 +66,23 @@ class Transcriber:
         """16 kHz mono int16 PCM -> text ('' if nothing was said)."""
         return self.transcribe_detail(pcm, prompt)[0]
 
-    def transcribe_detail(self, pcm: bytes, prompt: str = "") -> tuple[str, float]:
+    def transcribe_detail(self, pcm: bytes, prompt: str = "", beam_size: int | None = None,
+                          max_tokens: int = 96) -> tuple[str, float]:
         """Returns (text, confidence) - confidence is Whisper's lowest average log-probability (0 = certain)."""
         if not pcm or not self.load():
             return "", -9.0
-        audio = np.frombuffer(pcm, dtype=np.int16).astype(np.float32) / 32768.0
+        from .vad import normalize
+        audio = np.frombuffer(normalize(pcm), dtype=np.int16).astype(np.float32) / 32768.0
         with self._lock:     # CTranslate2 models are safe to share, but one at a time keeps the CPU calm
             segments, _info = self._model.transcribe(
-                audio, language="en", beam_size=self.beam_size, temperature=0.0, vad_filter=False,
+                audio, language="en", beam_size=beam_size or self.beam_size, temperature=0.0, vad_filter=False,
                 condition_on_previous_text=False, without_timestamps=True, initial_prompt=prompt or None,
-                no_speech_threshold=0.6, log_prob_threshold=-1.0)
+                no_speech_threshold=0.6, log_prob_threshold=-1.0, max_new_tokens=max_tokens,
+                repetition_penalty=1.1, no_repeat_ngram_size=0)
             segs = [s for s in segments if getattr(s, "no_speech_prob", 0) < 0.8]
         conf = min((s.avg_logprob for s in segs), default=-9.0)
-        return clean_transcript(" ".join(s.text for s in segs)), conf
+        text = clean_transcript(" ".join(s.text for s in segs), conf)
+        return (text, conf) if text else ("", -9.0)
 
 
 class SpeechRecognizer:
@@ -106,27 +113,67 @@ class SpeechRecognizer:
         return ok
 
     def transcribe(self, pcm: bytes, prompt: str = "") -> str:
+        return self.transcribe_detail(pcm, prompt)[0]
+
+    def transcribe_detail(self, pcm: bytes, prompt: str = "") -> tuple[str, float]:
         first = self.fast if self.mode in ("auto", "base.en") and self.fast else self.accurate or self.fast
         if first is None:
-            self.error = "The speech model isn't installed (Setup → Voice)."
-            return ""
-        text, conf = first.transcribe_detail(pcm, prompt)
+            self.error = "The speech model isn't installed (Settings → Listening)."
+            return "", -9.0
+        text, conf = first.transcribe_detail(pcm, prompt, beam_size=5 if first is self.accurate else 1)
         self.last_model = "fast" if first is self.fast else "accurate"
         self.error = first.error
         if self.mode == "auto" and first is self.fast and self.accurate is not None:
             if not text or conf < self.UNSURE or not self.is_simple(text):
-                better, _ = self.accurate.transcribe_detail(pcm, prompt)
+                better, bconf = self.accurate.transcribe_detail(pcm, prompt, beam_size=5)
                 if better:
-                    text, self.last_model = better, "accurate"
-        return text
+                    text, conf, self.last_model = better, bconf, "accurate"
+        return text, conf
+
+    def quick(self, pcm: bytes, prompt: str = "", seconds: float = 2.2) -> str:
+        """The first couple of seconds with the fast model - enough to hear whether you said "Nova"."""
+        t = self.fast or self.accurate
+        if t is None:
+            return ""
+        return t.transcribe_detail(pcm[: int(seconds * 16000) * 2], prompt, beam_size=1, max_tokens=12)[0]
 
 
 # Whisper sometimes "hears" these in silence or noise.
-HALLUCINATIONS = {"", "you", "thank you", "thanks for watching", "thank you for watching", "bye", "okay",
-                  "thanks", "so", "uh", "um", "hmm", "the end"}
+HALLUCINATIONS = {"", "you", "thank you", "thanks for watching", "thank you for watching", "the end", "uh", "um",
+                  "hmm", "so", "please subscribe", "subscribe", "like and subscribe", "music", "applause"}
+# ...and these are real answers when said clearly, but hallucinations when Whisper is unsure.
+SOFT_HALLUCINATIONS = {"bye", "okay", "ok", "thanks", "yeah", "yes", "no"}
 
 
-def clean_transcript(text: str) -> str:
+def repetitive(text: str) -> bool:
+    """Whisper's other failure: looping ("Spotify, Spotify, Spotify...", "I know it's true, I know it's true...")."""
+    words = re.findall(r"[a-z0-9']+", text.lower())
+    if len(words) < 6:
+        return False
+    repeats = 0
+    for n in (1, 2, 3, 4, 5):
+        runs, i = 0, 0
+        while i + 2 * n <= len(words):
+            if words[i:i + n] == words[i + n:i + 2 * n]:
+                runs += 1
+                repeats += 1
+                if runs >= (3 if n == 1 else 2):   # 1 word 4x in a row, or 2-5 words 3x ("bye bye bye" is fine)
+                    return True
+                i += n
+            else:
+                runs = 0
+                i += 1
+    if repeats >= 2 and len(set(words)) <= len(words) // 2 + 1:   # mostly the same few words, doubled
+        return True
+    import zlib
+    raw = text.encode("utf-8")
+    return len(raw) > 60 and len(raw) / len(zlib.compress(raw)) > 2.4
+
+
+def clean_transcript(text: str, conf: float = 0.0) -> str:
     t = re.sub(r"\s+", " ", text or "").strip()
     t = re.sub(r"^\W+|[\s.]+$", "", t)
-    return "" if t.lower().strip(" .!?,") in HALLUCINATIONS else t
+    low = t.lower().strip(" .!?,")
+    if low in HALLUCINATIONS or (low in SOFT_HALLUCINATIONS and conf < -0.6) or repetitive(t):
+        return ""
+    return t

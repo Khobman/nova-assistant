@@ -11,6 +11,10 @@ section as the release notes Nova shows you, so keep it short and in plain words
   and an optional "start when I sign in". No administrator rights needed; your settings are kept.
 - **Updates.** Nova checks for new versions once a day (or press Check now in Settings → Updates) and installs
   them with one click. Every update is digitally signed; Nova refuses anything that doesn't match its key.
+- **Much better listening.** Nova now uses your real microphone, not a virtual one like SteelSeries Sonar (which
+  was sending it silence). A neural speech detector ignores music and background noise, quiet voices are
+  levelled up, "Nova" is recognised in all the ways Whisper writes it, and made-up or looping transcripts are
+  thrown away. Settings → Listening has a mic picker with a live level meter and a "Test my voice" button.
 - Every version is now tagged in the repo, and this changelog lists them all.
 
 ## [0.6] - 2026-10-13

@@ -319,8 +319,9 @@ class FakeModel:
     def load(self):
         return True
 
-    def transcribe_detail(self, pcm, prompt=""):
+    def transcribe_detail(self, pcm, prompt="", beam_size=None, max_tokens=96):
         self.calls += 1
+        self.beam = beam_size
         return self.text, self.conf
 
 
@@ -350,6 +351,6 @@ def test_modes_and_missing_models():
 
 
 def test_download_plan(tmp_path):
-    assert models.missing_models(str(tmp_path), "auto") == ["wake", "base.en", "small.en"]
-    assert models.missing_models(str(tmp_path), "small.en") == ["wake", "small.en"]
+    assert models.missing_models(str(tmp_path), "auto") == ["base.en", "small.en"]     # Whisper hears "Nova" itself
+    assert models.missing_models(str(tmp_path), "small.en") == ["small.en"]
     assert not models.voice_ready(str(tmp_path), "auto")
